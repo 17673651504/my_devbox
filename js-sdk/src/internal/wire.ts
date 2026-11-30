@@ -25,7 +25,10 @@ export function objectItems(value: unknown): WireObject[] {
 
 export function pick(value: WireObject, ...keys: string[]): unknown {
   for (const key of keys) {
-    if (key in value) {
+    // hasOwn, not `in`: `in` walks the prototype chain, so a key like
+    // "constructor" would return inherited Object members from a wire
+    // payload instead of failing.
+    if (Object.hasOwn(value, key)) {
       return value[key];
     }
   }
@@ -34,7 +37,7 @@ export function pick(value: WireObject, ...keys: string[]): unknown {
 
 export function pickOr(value: WireObject, fallback: unknown, ...keys: string[]): unknown {
   for (const key of keys) {
-    if (key in value) {
+    if (Object.hasOwn(value, key)) {
       return value[key];
     }
   }

@@ -30,11 +30,13 @@ export class Git {
   }
 
   /** Clones a repository into `path`; defaults to a 300s timeout. */
-  clone(
+  async clone(
     url: string,
     path: string,
     options: GitNetworkOptions & { branch?: string; depth?: number } = {},
   ): Promise<CommandResult> {
+    assertGitUrl(url);
+    assertPositional(path, 'path');
     const command = ['git', 'clone'];
     if (options.branch) {
       command.push('--branch', options.branch);
@@ -53,23 +55,27 @@ export class Git {
   }
 
   /** Prints the working tree status (`git status --short --branch`). */
-  status(repository: string): Promise<CommandResult> {
+  async status(repository: string): Promise<CommandResult> {
     return this.#run(inRepository(repository, 'status', '--short', '--branch'));
   }
 
   /** Checks out a reference; `options.create` creates a new branch (`-b`). */
-  checkout(
+  async checkout(
     repository: string,
     reference: string,
     options: { create?: boolean } = {},
   ): Promise<CommandResult> {
+    assertPositional(reference, 'reference');
     return this.#run(
       inRepository(repository, 'checkout', ...(options.create ? ['-b'] : []), reference),
     );
   }
 
   /** Stages paths for commit (defaults to `.`). */
-  add(repository: string, paths: string | readonly string[] = '.'): Promise<CommandResult> {
+  async add(
+    repository: string,
+    paths: string | readonly string[] = '.',
+  ): Promise<CommandResult> {
     const values = typeof paths === 'string' ? [paths] : paths;
     if (values.length === 0) {
       throw new TypeError('at least one git path is required');
@@ -78,7 +84,7 @@ export class Git {
   }
 
   /** Creates a commit with the given message. */
-  commit(repository: string, message: string): Promise<CommandResult> {
+  async commit(repository: string, message: string): Promise<CommandResult> {
     if (!message.trim()) {
       throw new TypeError('commit message must not be blank');
     }
@@ -86,11 +92,16 @@ export class Git {
   }
 
   /** Pulls from the remote (default `origin`); defaults to a 300s timeout. */
-  pull(
+  async pull(
     repository: string,
     options: GitNetworkOptions & { remote?: string; branch?: string } = {},
   ): Promise<CommandResult> {
-    const command = inRepository(repository, 'pull', options.remote ?? 'origin');
+    const remote = options.remote ?? 'origin';
+    assertPositional(remote, 'remote');
+    if (options.branch !== undefined) {
+      assertPositional(options.branch, 'branch');
+    }
+    const command = inRepository(repository, 'pull', remote);
     if (options.branch) {
       command.push(options.branch);
     }
@@ -101,11 +112,16 @@ export class Git {
   }
 
   /** Pushes to the remote (default `origin`); defaults to a 300s timeout. */
-  push(
+  async push(
     repository: string,
     options: GitNetworkOptions & { remote?: string; branch?: string } = {},
   ): Promise<CommandResult> {
-    const command = inRepository(repository, 'push', options.remote ?? 'origin');
+    const remote = options.remote ?? 'origin';
+    assertPositional(remote, 'remote');
+    if (options.branch !== undefined) {
+      assertPositional(options.branch, 'branch');
+    }
+    const command = inRepository(repository, 'push', remote);
     if (options.branch) {
       command.push(options.branch);
     }
@@ -116,7 +132,11 @@ export class Git {
   }
 
   /** Sets a repository-local git config value (`git config key value`). */
-  setConfig(repository: string, key: string, value: string): Promise<CommandResult> {
+  async setConfig(repository: string, key: string, value: string): Promise<CommandResult> {
+    if (!/^[A-Za-z][A-Za-z0-9.]*$/.test(key)) {
+      throw new TypeError('git config key must match [A-Za-z][A-Za-z0-9.]*');
+    }
+    assertPositional(value, 'config value');
     return this.#run(inRepository(repository, 'config', key, value));
   }
 
@@ -165,4 +185,33 @@ function inRepository(repository: string, ...arguments_: string[]): string[] {
     throw new TypeError('repository path must not be blank');
   }
   return ['git', '-C', repository, ...arguments_];
+}
+
+/**
+ * Defense-in-depth against git option injection: shellQuote protects the
+ * shell, but git itself parses leading "-" as an option. Positional
+ * arguments (paths, references, remotes, config values) must never start
+ * with one; values of real options (`--branch x`, `-m x`) are consumed by
+ * the option and stay exempt.
+ */
+function assertPositional(value: string, name: string): void {
+  if (value.startsWith('-')) {
+    throw new TypeError(`git ${name} must not start with "-"`);
+  }
+}
+
+/**
+ * Restricts clone URLs to transports that cannot execute commands:
+ * the http/https/ssh/git schemes and scheme-less local/scp-like paths.
+ * Rejects `ext::<cmd>` (spawns a command), `file::`/`file://` and any other
+ * custom transport helpers, and leading "-" (option injection).
+ */
+function assertGitUrl(url: string): void {
+  if (url.startsWith('-')) {
+    throw new TypeError('git url must not start with "-"');
+  }
+  const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(url)?.[1]?.toLowerCase();
+  if (scheme && !['http', 'https', 'ssh', 'git'].includes(scheme)) {
+    throw new TypeError(`git url scheme "${scheme}:" is not allowed`);
+  }
 }

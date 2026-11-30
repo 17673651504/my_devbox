@@ -13,9 +13,11 @@ import { Buffer } from 'node:buffer';
 import type { MockAgent } from 'undici';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Commands } from '../src/commands.js';
-import { ProtocolError } from '../src/errors.js';
+import { Git } from '../src/git.js';
+import { DevBoxError, ProtocolError } from '../src/errors.js';
 import { Transport } from '../src/internal/transport.js';
 import { identifier } from '../src/internal/wire.js';
+import { Pty } from '../src/pty.js';
 import { connectBody, mockAgent } from './helpers.js';
 
 const BASE = 'https://runtime.example.test';
@@ -125,5 +127,64 @@ describe('high-priority review fixes', () => {
     const uuid = 'b0ab5c24-16c1-4629-ab2f-441d1851bff1';
     expect(identifier(uuid)).toBe(uuid);
     expect(identifier('a'.repeat(128))).toBe('a'.repeat(128));
+  });
+
+  it('git methods reject argument/option injection via rejected promises', async () => {
+    const commands = new Commands(async () => {
+      throw new Error('must not be called');
+    });
+    const git = new Git(commands);
+    // Option injection via url / positional dashes:
+    await expect(git.clone('--upload-pack=touch /tmp/x', '/tmp/d')).rejects.toBeInstanceOf(TypeError);
+    await expect(git.clone('ext::sh -c touch /tmp/x', '/tmp/d')).rejects.toThrow(/scheme/);
+    await expect(git.clone('file:///etc', '/tmp/d')).rejects.toThrow(/scheme/);
+    await expect(git.clone('https://ok.test/r.git', '-evil')).rejects.toThrow(/path/);
+    await expect(git.checkout('/repo', '--worktree')).rejects.toThrow(/reference/);
+    await expect(git.pull('/repo', { remote: '--all' })).rejects.toThrow(/remote/);
+    await expect(git.setConfig('/repo', '--global', 'x=y')).rejects.toThrow(/config key/);
+    // Legitimate calls still assemble without validation errors:
+    await expect(git.clone('https://ok.test/r.git', '/tmp/d')).rejects.toThrow('must not be called');
+    // Arguments errors are now Promise rejections, not synchronous throws:
+    await expect(git.clone('https://ok.test/r.git', '/tmp/d', { depth: 0 })).rejects.toBeInstanceOf(
+      RangeError,
+    );
+  });
+
+  it('Pty.resize and Commands.connectEvents validate pid', async () => {
+    const commands = new Commands(async () => {
+      throw new Error('must not be called');
+    });
+    const pty = new Pty(commands, async () => {
+      throw new Error('must not be called');
+    });
+    await expect(pty.resize(-1, { rows: 10, cols: 10 })).rejects.toBeInstanceOf(RangeError);
+    await expect(pty.resize(Number.NaN, { rows: 10, cols: 10 })).rejects.toBeInstanceOf(RangeError);
+    await expect(commands.connectEvents(0, null)).rejects.toBeInstanceOf(RangeError);
+  });
+
+  it('Connect errors map correctly even for prototype-chain code values', async () => {
+    agent = mockAgent();
+    const trailer = Buffer.from(
+      JSON.stringify({ error: { code: 'constructor', message: 'boom' } }),
+    );
+    const frame = Buffer.alloc(trailer.length + 5);
+    frame[0] = 2;
+    frame.writeUInt32BE(trailer.length, 1);
+    trailer.copy(frame, 5);
+    agent
+      .get(BASE)
+      .intercept({ path: '/process.Process/Start', method: 'POST' })
+      .reply(() => ({
+        statusCode: 200,
+        data: frame,
+        responseOptions: { headers: { 'Content-Type': 'application/connect+json' } },
+      }));
+    const commands = new Commands(async () => new Transport(BASE, { dispatcher: agent }));
+    const error = await commands.run('true').catch((e) => e);
+    // The original error is preserved instead of being corrupted by a
+    // prototype-chain lookup:
+    expect(error).toBeInstanceOf(DevBoxError);
+    expect((error as { code?: string }).code).toBe('constructor');
+    expect((error as Error).message).toBe('boom');
   });
 });

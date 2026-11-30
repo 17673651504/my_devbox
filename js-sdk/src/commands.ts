@@ -276,6 +276,7 @@ export class Commands {
 
   /** @internal */
   async connectEvents(pid: number, timeoutMs: number | null): Promise<EventSource> {
+    validatePid(pid);
     const stream = (await this.#transport()).connectStream(
       `${PROCESS}/Connect`,
       { process: { pid } },
@@ -430,7 +431,8 @@ function decodeBase64(value: unknown): Uint8Array {
   return Buffer.from(text, 'base64');
 }
 
-function validatePid(pid: number): void {
+/** @internal */
+export function validatePid(pid: number): void {
   if (!Number.isInteger(pid) || pid < 1) {
     throw new RangeError('pid must be a positive integer');
   }

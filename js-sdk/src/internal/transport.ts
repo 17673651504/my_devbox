@@ -397,23 +397,28 @@ async function raiseForResponse(response: FetchResponse): Promise<never> {
   throw new ErrorType(message, options);
 }
 
+// Lookup by Map.get, not a plain object literal: an object indexed with a
+// server-controlled code inherits Object.prototype properties ("constructor",
+// "toString", ...), which corrupts the error mapping and loses the original
+// Connect error.
+const CONNECT_ERROR_TYPES = new Map<string, [number, typeof DevBoxError]>([
+  ['invalid_argument', [400, ValidationError]],
+  ['out_of_range', [400, ValidationError]],
+  ['unauthenticated', [401, AuthenticationError]],
+  ['permission_denied', [403, PermissionDeniedError]],
+  ['not_found', [404, NotFoundError]],
+  ['already_exists', [409, ConflictError]],
+  ['aborted', [409, ConflictError]],
+  ['resource_exhausted', [429, RateLimitError]],
+  ['deadline_exceeded', [408, RequestTimeoutError]],
+  ['unavailable', [503, ServiceUnavailableError]],
+  ['internal', [500, ServiceUnavailableError]],
+]);
+
 function raiseConnectError(error: WireObject): never {
   const code = String(error.code ?? 'unknown');
   const message = String(error.message ?? 'EnvD request failed');
-  const mapping: Record<string, [number, typeof DevBoxError]> = {
-    invalid_argument: [400, ValidationError],
-    out_of_range: [400, ValidationError],
-    unauthenticated: [401, AuthenticationError],
-    permission_denied: [403, PermissionDeniedError],
-    not_found: [404, NotFoundError],
-    already_exists: [409, ConflictError],
-    aborted: [409, ConflictError],
-    resource_exhausted: [429, RateLimitError],
-    deadline_exceeded: [408, RequestTimeoutError],
-    unavailable: [503, ServiceUnavailableError],
-    internal: [500, ServiceUnavailableError],
-  };
-  const [statusCode, ErrorType] = mapping[code] ?? [undefined, DevBoxError];
+  const [statusCode, ErrorType] = CONNECT_ERROR_TYPES.get(code) ?? [undefined, DevBoxError];
   throw new ErrorType(message, { code, statusCode });
 }
 
