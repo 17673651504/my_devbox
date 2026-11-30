@@ -98,11 +98,19 @@ export function stringRecord(value: unknown): Record<string, string> {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, String(item)]));
 }
 
+/**
+ * Sandbox identifiers are opaque 1-128 character tokens of [A-Za-z0-9_-]
+ * (UUIDs and aliases both fit). Enforcing the whitelist keeps values like
+ * "." or ".." out of request paths, where URL normalization would silently
+ * rewrite the endpoint.
+ */
+const IDENTIFIER_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
 export function identifier(value: string): string {
-  if (!value) {
-    throw new TypeError('identifier must not be blank');
+  if (!IDENTIFIER_PATTERN.test(value)) {
+    throw new TypeError('identifier must be 1-128 characters of [A-Za-z0-9_-]');
   }
-  return encodeURIComponent(value);
+  return value;
 }
 
 export function checkedTimeout(value: number): number {

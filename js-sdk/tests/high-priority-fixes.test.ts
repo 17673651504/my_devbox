@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Commands } from '../src/commands.js';
 import { ProtocolError } from '../src/errors.js';
 import { Transport } from '../src/internal/transport.js';
+import { identifier } from '../src/internal/wire.js';
 import { connectBody, mockAgent } from './helpers.js';
 
 const BASE = 'https://runtime.example.test';
@@ -29,7 +30,10 @@ function okBody(): Buffer {
 
 describe('high-priority review fixes', () => {
   let agent: MockAgent | undefined;
-  afterEach(async () => agent?.close());
+  afterEach(async () => {
+    await agent?.close();
+    agent = undefined;
+  });
 
   it('run() applies no stream timeout by default (no Connect-Timeout-Ms header)', async () => {
     agent = mockAgent();
@@ -37,8 +41,8 @@ describe('high-priority review fixes', () => {
     agent
       .get(BASE)
       .intercept({ path: '/process.Process/Start', method: 'POST' })
-      .reply(({ headers }) => {
-        timeoutHeader = (headers['Connect-Timeout-Ms'] ?? headers['connect-timeout-ms']) as string | undefined;
+      .reply((request) => {
+        timeoutHeader = ((request.headers as Record<string, string>)['Connect-Timeout-Ms'] ?? (request.headers as Record<string, string>)['connect-timeout-ms']) as string | undefined;
         return {
           statusCode: 200,
           data: okBody(),
@@ -58,8 +62,8 @@ describe('high-priority review fixes', () => {
     agent
       .get(BASE)
       .intercept({ path: '/process.Process/Connect', method: 'POST' })
-      .reply(({ headers }) => {
-        timeoutHeader = (headers['Connect-Timeout-Ms'] ?? headers['connect-timeout-ms']) as string | undefined;
+      .reply((request) => {
+        timeoutHeader = ((request.headers as Record<string, string>)['Connect-Timeout-Ms'] ?? (request.headers as Record<string, string>)['connect-timeout-ms']) as string | undefined;
         return {
           statusCode: 200,
           data: connectBody({ value: { event: { start: { pid: 9 } } } }),
@@ -80,8 +84,8 @@ describe('high-priority review fixes', () => {
     agent
       .get(BASE)
       .intercept({ path: '/process.Process/Start', method: 'POST' })
-      .reply(({ headers }) => {
-        timeoutHeader = (headers['Connect-Timeout-Ms'] ?? headers['connect-timeout-ms']) as string | undefined;
+      .reply((request) => {
+        timeoutHeader = ((request.headers as Record<string, string>)['Connect-Timeout-Ms'] ?? (request.headers as Record<string, string>)['connect-timeout-ms']) as string | undefined;
         return {
           statusCode: 200,
           data: okBody(),
@@ -112,5 +116,14 @@ describe('high-priority review fixes', () => {
       async () => new Transport(BASE, { dispatcher: agent }),
     );
     await expect(commands.run('true')).rejects.toBeInstanceOf(ProtocolError);
+  });
+
+  it('identifier() whitelist: path-hostile values are rejected before reaching URLs', () => {
+    for (const hostile of ['..', '.', 'a/b', 'a b', '', 'a'.repeat(129), '%2e%2e']) {
+      expect(() => identifier(hostile), `identifier(${JSON.stringify(hostile)})`).toThrow(TypeError);
+    }
+    const uuid = 'b0ab5c24-16c1-4629-ab2f-441d1851bff1';
+    expect(identifier(uuid)).toBe(uuid);
+    expect(identifier('a'.repeat(128))).toBe('a'.repeat(128));
   });
 });

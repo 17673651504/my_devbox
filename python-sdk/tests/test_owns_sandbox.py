@@ -12,7 +12,7 @@ import pytest
 
 from devbox.errors import DevBoxError
 from devbox.models import SandboxConnection, SandboxInfo, SandboxState
-from devbox.sandbox import AsyncSandbox, Sandbox
+from devbox.sandbox import AsyncSandbox, Sandbox, _id
 
 
 def _info(sandbox_id: str = "sbx-1") -> SandboxInfo:
@@ -71,3 +71,12 @@ async def test_async_create_handle_kills_on_exit() -> None:
     async with AsyncSandbox(control, _info(), _connection(), owns_sandbox=True):
         pass
     assert len(_delete_calls(control)) == 1
+
+
+def test_id_whitelist_rejects_path_hostile_values() -> None:
+    for hostile in ("..", ".", "a/b", "a b", "", "a" * 129, "%2e%2e"):
+        with pytest.raises(ValueError):
+            _id(hostile)
+    uuid = "b0ab5c24-16c1-4629-ab2f-441d1851bff1"
+    assert _id(uuid) == uuid
+    assert _id("a" * 128) == "a" * 128

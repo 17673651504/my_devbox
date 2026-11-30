@@ -30,13 +30,18 @@ class SyncTransport:
         transport: httpx.BaseTransport | None = None,
         verify: bool = True,
         response_hook: Callable[[httpx.Response], None] | None = None,
+        connect_timeout: float | None = None,
     ) -> None:
         request_headers = {"User-Agent": f"devbox-python-sdk/{__version__}", **headers}
+        connect = 5.0 if connect_timeout is None else connect_timeout
         event_hooks = {"response": [response_hook]} if response_hook else None
+        # Per-phase timeout: the connect phase fails fast (httpx default 5s
+        # when None) so a black-holed endpoint surfaces in seconds instead of
+        # timeout * attempts; read/write/pool keep the caller's budget.
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
             headers=request_headers,
-            timeout=timeout,
+            timeout=httpx.Timeout(timeout, connect=connect),
             transport=transport,
             verify=verify,
             event_hooks=event_hooks,
@@ -197,6 +202,7 @@ class AsyncTransport:
         transport: httpx.AsyncBaseTransport | None = None,
         verify: bool = True,
         response_hook: Callable[[httpx.Response], None] | None = None,
+        connect_timeout: float | None = None,
     ) -> None:
         request_headers = {"User-Agent": f"devbox-python-sdk/{__version__}", **headers}
         event_hooks = None
@@ -206,10 +212,12 @@ class AsyncTransport:
                 response_hook(response)
 
             event_hooks = {"response": [invoke_response_hook]}
+        # Per-phase timeout, mirroring SyncTransport (see the comment there).
+        connect = 5.0 if connect_timeout is None else connect_timeout
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers=request_headers,
-            timeout=timeout,
+            timeout=httpx.Timeout(timeout, connect=connect),
             transport=transport,
             verify=verify,
             event_hooks=event_hooks,

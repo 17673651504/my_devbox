@@ -200,8 +200,10 @@ def _transport(
 @pytest.mark.parametrize("read_timeout", [None, 60])
 def test_stream_preserves_connection_timeout(read_timeout: float | None) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
+        # The connect phase fails fast (httpx default 5s) while the other
+        # phases keep the caller's timeout budget.
         assert request.extensions["timeout"] == {
-            "connect": 7,
+            "connect": 5.0,
             "read": read_timeout,
             "write": 7,
             "pool": 7,
@@ -222,7 +224,7 @@ def test_stream_preserves_connection_timeout(read_timeout: float | None) -> None
 async def test_async_stream_preserves_connection_timeout() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.extensions["timeout"] == {
-            "connect": 7,
+            "connect": 5.0,
             "read": None,
             "write": 7,
             "pool": 7,
@@ -237,3 +239,20 @@ async def test_async_stream_preserves_connection_timeout() -> None:
         "https://runtime.test", headers={}, timeout=7, transport=httpx.MockTransport(handler)
     ) as transport:
         assert [event async for event in transport.connect_stream("/stream", {})] == []
+
+
+@pytest.mark.parametrize("connect_timeout", [3.0, None])
+def test_connect_timeout_is_configurable(connect_timeout: float | None) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        expected = 5.0 if connect_timeout is None else connect_timeout
+        assert request.extensions["timeout"]["connect"] == expected
+        return httpx.Response(200, json={"ok": True})
+
+    with SyncTransport(
+        "https://api.test",
+        headers={},
+        timeout=150,
+        transport=httpx.MockTransport(handler),
+        connect_timeout=connect_timeout,
+    ) as transport:
+        transport.request("GET", "/health")

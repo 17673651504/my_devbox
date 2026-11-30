@@ -33,6 +33,7 @@ class DevBox:
         request_timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
         http_transport: httpx.BaseTransport | None = None,
+        connect_timeout: float | None = None,
     ) -> None:
         config = ConnectionConfig.resolve(
             api_key=api_key,
@@ -47,6 +48,7 @@ class DevBox:
             headers=request_headers,
             timeout=config.control_timeout,
             transport=http_transport,
+            connect_timeout=connect_timeout,
         )
         self.sandboxes = Sandboxes(
             self._transport,
@@ -86,6 +88,7 @@ class AsyncDevBox:
         request_timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
         http_transport: httpx.AsyncBaseTransport | None = None,
+        connect_timeout: float | None = None,
     ) -> None:
         config = ConnectionConfig.resolve(
             api_key=api_key,
@@ -100,6 +103,7 @@ class AsyncDevBox:
             headers=request_headers,
             timeout=config.control_timeout,
             transport=http_transport,
+            connect_timeout=connect_timeout,
         )
         self.sandboxes = AsyncSandboxes(
             self._transport,

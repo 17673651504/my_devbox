@@ -13,7 +13,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from types import TracebackType
 from typing import Any, Literal
-from urllib.parse import quote
 
 import httpx
 
@@ -331,6 +330,7 @@ class Sandbox:
         gateway_url: str | None = None,
         request_timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
+        connect_timeout: float | None = None,
     ) -> Sandbox:
         """Create a sandbox and connect its runtime APIs."""
         config, transport = _sync_control(
@@ -339,6 +339,7 @@ class Sandbox:
             gateway_url,
             request_timeout,
             headers,
+            connect_timeout,
         )
         try:
             sandbox = Sandboxes(
@@ -371,6 +372,7 @@ class Sandbox:
         gateway_url: str | None = None,
         request_timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
+        connect_timeout: float | None = None,
     ) -> Sandbox:
         """Fetch Gateway credentials; this does not itself open a data connection."""
         config, transport = _sync_control(
@@ -379,6 +381,7 @@ class Sandbox:
             gateway_url,
             request_timeout,
             headers,
+            connect_timeout,
         )
         try:
             sandbox = Sandboxes(
@@ -617,6 +620,7 @@ class AsyncSandbox:
         gateway_url: str | None = None,
         request_timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
+        connect_timeout: float | None = None,
     ) -> AsyncSandbox:
         """Create a sandbox and connect its runtime APIs."""
         config, transport = _async_control(
@@ -625,6 +629,7 @@ class AsyncSandbox:
             gateway_url,
             request_timeout,
             headers,
+            connect_timeout,
         )
         try:
             sandbox = await AsyncSandboxes(
@@ -657,6 +662,7 @@ class AsyncSandbox:
         gateway_url: str | None = None,
         request_timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
+        connect_timeout: float | None = None,
     ) -> AsyncSandbox:
         """Fetch Gateway credentials; this does not itself open a data connection."""
         config, transport = _async_control(
@@ -665,6 +671,7 @@ class AsyncSandbox:
             gateway_url,
             request_timeout,
             headers,
+            connect_timeout,
         )
         try:
             sandbox = await AsyncSandboxes(
@@ -822,6 +829,7 @@ def _sync_control(
     gateway_url: str | None,
     request_timeout: float | None,
     headers: Mapping[str, str] | None,
+    connect_timeout: float | None,
 ) -> tuple[ConnectionConfig, SyncTransport]:
     config = ConnectionConfig.resolve(
         api_key=api_key,
@@ -834,6 +842,7 @@ def _sync_control(
         config.api_url,
         headers={**config.headers, "X-API-Key": config.api_key},
         timeout=config.control_timeout,
+        connect_timeout=connect_timeout,
     )
 
 
@@ -843,6 +852,7 @@ def _async_control(
     gateway_url: str | None,
     request_timeout: float | None,
     headers: Mapping[str, str] | None,
+    connect_timeout: float | None,
 ) -> tuple[ConnectionConfig, AsyncTransport]:
     config = ConnectionConfig.resolve(
         api_key=api_key,
@@ -855,6 +865,7 @@ def _async_control(
         config.api_url,
         headers={**config.headers, "X-API-Key": config.api_key},
         timeout=config.control_timeout,
+        connect_timeout=connect_timeout,
     )
 
 
@@ -986,9 +997,13 @@ def _response_integer(value: str, field: str) -> int:
 
 
 def _id(value: str) -> str:
-    if not value:
-        raise ValueError("identifier must not be blank")
-    return quote(value, safe="")
+    # Sandbox identifiers are opaque 1-128 character tokens of
+    # [A-Za-z0-9_-]. Enforcing the whitelist keeps values like "." or ".."
+    # out of request paths, where URL normalization would silently rewrite
+    # the endpoint (quote(safe="") does not help: quote("..") == "..").
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+        raise ValueError("identifier must be 1-128 characters of [A-Za-z0-9_-]")
+    return value
 
 
 def _gateway_headers(connection: SandboxConnection) -> dict[str, str]:
