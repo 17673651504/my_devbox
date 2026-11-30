@@ -7,7 +7,9 @@ carry the connection credentials and the ``commands`` / ``files`` / ``pty``
 
 from __future__ import annotations
 
+import asyncio
 import re
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -278,6 +280,8 @@ class Sandbox:
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: SyncTransport | None = None
+        # Single-flight guard: concurrent threads share one /connect refresh.
+        self._refresh_lock = threading.Lock()
         self.commands = Commands(self._gateway_transport)
         self.files = Filesystem(self._gateway_transport)
         self.pty = Pty(self.commands, self._gateway_transport)
@@ -491,19 +495,29 @@ class Sandbox:
     def _refresh_connection_if_needed(self) -> None:
         if not _token_needs_refresh(self._connection):
             return
-        old_url = _gateway_url(self._connection, self._gateway_url_override)
-        payload = self._control.request(
-            "POST",
-            f"/sandboxes/{_id(self.sandbox_id)}/connect",
-            json_body={"resume": bool(self._info.lifecycle and self._info.lifecycle.auto_resume)},
-        )
-        info, connection = _sandbox_payload(payload)
-        self._info, self._connection = info, connection
-        if self._gateway is not None:
-            if old_url == _gateway_url(connection, self._gateway_url_override):
-                self._gateway.update_headers(_gateway_headers(connection))
-            else:
-                self._close_gateway()
+        # Single-flight: concurrent callers share one /connect refresh
+        # instead of stampeding the Manager with duplicate requests; the
+        # lock re-checks the token after acquiring.
+        with self._refresh_lock:
+            if not _token_needs_refresh(self._connection):
+                return
+            old_url = _gateway_url(self._connection, self._gateway_url_override)
+            payload = self._control.request(
+                "POST",
+                f"/sandboxes/{_id(self.sandbox_id)}/connect",
+                json_body={
+                    "resume": bool(
+                        self._info.lifecycle and self._info.lifecycle.auto_resume
+                    ),
+                },
+            )
+            info, connection = _sandbox_payload(payload)
+            self._info, self._connection = info, connection
+            if self._gateway is not None:
+                if old_url == _gateway_url(connection, self._gateway_url_override):
+                    self._gateway.update_headers(_gateway_headers(connection))
+                else:
+                    self._close_gateway()
 
     def _handle_refreshed_connect_token(self, response: httpx.Response) -> None:
         token = response.headers.get(_CONNECT_TOKEN_REFRESHED_HEADER)
@@ -568,6 +582,8 @@ class AsyncSandbox:
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: AsyncTransport | None = None
+        # Single-flight guard: concurrent tasks share one /connect refresh.
+        self._refresh_lock = asyncio.Lock()
         self.commands = AsyncCommands(self._gateway_transport)
         self.files = AsyncFilesystem(self._gateway_transport)
         self.pty = AsyncPty(self.commands, self._gateway_transport)
@@ -777,19 +793,29 @@ class AsyncSandbox:
     async def _refresh_connection_if_needed(self) -> None:
         if not _token_needs_refresh(self._connection):
             return
-        old_url = _gateway_url(self._connection, self._gateway_url_override)
-        payload = await self._control.request(
-            "POST",
-            f"/sandboxes/{_id(self.sandbox_id)}/connect",
-            json_body={"resume": bool(self._info.lifecycle and self._info.lifecycle.auto_resume)},
-        )
-        info, connection = _sandbox_payload(payload)
-        self._info, self._connection = info, connection
-        if self._gateway is not None:
-            if old_url == _gateway_url(connection, self._gateway_url_override):
-                self._gateway.update_headers(_gateway_headers(connection))
-            else:
-                await self._close_gateway()
+        # Single-flight: concurrent tasks share one /connect refresh instead
+        # of stampeding the Manager with duplicate requests; the lock
+        # re-checks the token after acquiring.
+        async with self._refresh_lock:
+            if not _token_needs_refresh(self._connection):
+                return
+            old_url = _gateway_url(self._connection, self._gateway_url_override)
+            payload = await self._control.request(
+                "POST",
+                f"/sandboxes/{_id(self.sandbox_id)}/connect",
+                json_body={
+                    "resume": bool(
+                        self._info.lifecycle and self._info.lifecycle.auto_resume
+                    ),
+                },
+            )
+            info, connection = _sandbox_payload(payload)
+            self._info, self._connection = info, connection
+            if self._gateway is not None:
+                if old_url == _gateway_url(connection, self._gateway_url_override):
+                    self._gateway.update_headers(_gateway_headers(connection))
+                else:
+                    await self._close_gateway()
 
     def _handle_refreshed_connect_token(self, response: httpx.Response) -> None:
         token = response.headers.get(_CONNECT_TOKEN_REFRESHED_HEADER)

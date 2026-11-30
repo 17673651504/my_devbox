@@ -2,8 +2,8 @@
 # Build and release the DevBox CLI with GoReleaser.
 #
 # Triggers:
-#   pull_request      Build-only verification (goreleaser build --snapshot).
-#   workflow_dispatch Manual build, with optional release publishing.
+#   pull_request      Go gate (vet/test/lint) + build-only verification.
+#   workflow_dispatch Go gate + manual build, with optional release publishing.
 #
 # Release rules:
 #   PR                          → build only, never publish.
@@ -13,9 +13,14 @@
 # Artifacts: 6 platform tar.gz + checksums.txt + baked install.sh/install.ps1.
 # Targets: GitHub Release and GitCode Release (CloudDeveloperDepartment/devbox).
 #
+# Permissions: the workflow is read-only by default; only the `release` job
+# (workflow_dispatch) escalates to contents:write. PR runs never receive
+# elevated tokens.
+#
 # NOTE: gitcode_token is passed as a workflow input because this repo cannot
-# store secrets (no write access). It is visible to anyone with read access;
-# move it to a repository secret once admin access is available.
+# store secrets (no write access). It is visible to anyone with read access
+# and is only consumed by the manual `release` job; move it to a repository
+# secret once admin access is available.
 # =============================================================================
 name: Build CLI
 
@@ -40,19 +45,86 @@ on:
         default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  # Go gate: vet + test (+race on Linux) + lint, on both OS lanes.
+  gate:
+    name: Go gate (vet / test / lint)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26'
+          cache-dependency-path: cli/go.sum
+
+      - name: go vet
+        working-directory: cli
+        run: go vet ./...
+
+      - name: go test
+        working-directory: cli
+        run: go test ${{ matrix.os == 'ubuntu-latest' && '-race' || '' }} ./...
+
+      - name: golangci-lint
+        if: matrix.os == 'ubuntu-latest'
+        uses: golangci/golangci-lint-action@v7
+        with:
+          working-directory: cli
+
+  # PR: gate + snapshot build, read-only.
   build:
+    name: Build (PR snapshot)
+    if: github.event_name == 'pull_request'
+    needs: gate
     runs-on: ubuntu-latest
     steps:
-      # Checkout full history so git describe can see all tags.
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      # Resolve version, environment, and the release flag.
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26'
+          cache-dependency-path: cli/go.sum
+
+      - name: Setup GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: latest
+          install-only: true
+
+      - name: Build (PR snapshot)
+        working-directory: cli
+        run: |
+          goreleaser build --snapshot --clean --config .goreleaser.test.yaml
+          echo "✓ PR 编译验证通过"
+
+  # Manual dispatch: gate + build/package, publishing only when the version
+  # contains "release"/"alpha". This is the only job with contents:write.
+  release:
+    name: Build / Release (manual)
+    if: github.event_name == 'workflow_dispatch'
+    needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - name: Resolve metadata
         id: meta
         run: |
@@ -65,7 +137,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "  版本号: $VERSION"
 
-          # env: input first; empty on PR → default test
+          # env: input first; empty → default test
           ENV="${{ inputs.env }}"
           if [ -z "$ENV" ]; then
             ENV="test"
@@ -73,18 +145,11 @@ jobs:
           echo "env=$ENV" >> "$GITHUB_OUTPUT"
           echo "  环境: $ENV"
 
-          # never publish on PR, even when the version contains "release"
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            echo "is_release=false" >> "$GITHUB_OUTPUT"
-            echo "is_pr=true" >> "$GITHUB_OUTPUT"
-            echo "  发布 Release: 否（PR 触发，跳过发布）"
-          elif echo "$VERSION" | grep -qiE "release|alpha"; then
+          if echo "$VERSION" | grep -qiE "release|alpha"; then
             echo "is_release=true" >> "$GITHUB_OUTPUT"
-            echo "is_pr=false" >> "$GITHUB_OUTPUT"
             echo "  发布 Release: 是"
           else
             echo "is_release=false" >> "$GITHUB_OUTPUT"
-            echo "is_pr=false" >> "$GITHUB_OUTPUT"
             echo "  发布 Release: 否（仅构建，不发布 Release）"
           fi
 
@@ -109,26 +174,17 @@ jobs:
           version: latest
           install-only: true
 
-      # Create a local tag (GoReleaser derives the version from it); skipped for PR snapshot.
+      # Create a local tag (GoReleaser derives the version from it).
       - name: Create local tag
-        if: steps.meta.outputs.is_pr != 'true'
         working-directory: cli
         run: |
           VERSION="${{ steps.meta.outputs.version }}"
           git tag -f "${VERSION}" HEAD
           echo "已创建本地 tag: ${VERSION}"
 
-      # PR: build only.
-      - name: Build (PR snapshot)
-        if: steps.meta.outputs.is_pr == 'true'
-        working-directory: cli
-        run: |
-          goreleaser build --snapshot --clean --config ${{ steps.meta.outputs.config }}
-          echo "✓ PR 编译验证通过"
-
       # Non-release: build and package without publishing.
       - name: Build (no release)
-        if: steps.meta.outputs.is_pr != 'true' && steps.meta.outputs.is_release != 'true'
+        if: steps.meta.outputs.is_release != 'true'
         working-directory: cli
         run: |
           goreleaser release --clean --skip=publish \
@@ -155,7 +211,6 @@ jobs:
 
       # Verify the injected version by running the Linux binary.
       - name: Verify injected version
-        if: steps.meta.outputs.is_pr != 'true'
         working-directory: cli
         run: |
           VERSION="${{ steps.meta.outputs.version }}"
@@ -174,7 +229,6 @@ jobs:
 
       # Upload artifacts as a backup.
       - name: Upload artifacts
-        if: steps.meta.outputs.is_pr != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: devbox-${{ steps.meta.outputs.version }}

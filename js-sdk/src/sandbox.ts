@@ -180,6 +180,9 @@ export class Sandbox {
   #info: SandboxInfo;
   #connection: SandboxConnection;
   #gateway?: Transport;
+  // In-flight /connect refresh promise: single-fights concurrent token
+  // refreshes so parallel requests share one Manager call.
+  #refreshInFlight?: Promise<void>;
   // Terminal-state flags: a closed or killed handle no longer owns its
   // transports, so data-plane and lifecycle entry points refuse to run
   // (and never silently rebuild a transport with a fresh Agent).
@@ -444,6 +447,15 @@ export class Sandbox {
     if (!tokenNeedsRefresh(this.#connection)) {
       return;
     }
+    // Single-flight: concurrent callers share one /connect refresh instead
+    // of stampeding the Manager with duplicate requests.
+    this.#refreshInFlight ??= this.#doRefreshConnection().finally(() => {
+      this.#refreshInFlight = undefined;
+    });
+    await this.#refreshInFlight;
+  }
+
+  async #doRefreshConnection(): Promise<void> {
     const oldUrl = gatewayUrl(this.#connection, this.#context.gatewayUrl);
     const payload = await this.#control.request(
       'POST',

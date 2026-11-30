@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 import time
 from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
 from typing import Any
@@ -12,12 +13,22 @@ from ._version import __version__
 from .errors import ProtocolError, raise_connect_error, raise_for_response, transport_error
 
 _CONNECT_RETRY_DELAYS = (0.1, 0.2)
+# Total wall-clock budget for the connection-retry loop: without it, three
+# attempts against a black-holed endpoint each block for the full read
+# timeout before the caller sees a failure.
+_RETRY_BUDGET_SECONDS = 30.0
 _CONNECT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)
 _CONNECT_HEADERS = {
     "Connect-Protocol-Version": "1",
     "Content-Type": "application/connect+json",
 }
 QueryParams = Mapping[str, str | int | float | bool | None]
+
+
+def _retry_delay(attempt: int) -> float:
+    """Full-jitter backoff capped by the configured delay table."""
+    ceiling = _CONNECT_RETRY_DELAYS[min(attempt, len(_CONNECT_RETRY_DELAYS) - 1)]
+    return random.uniform(0, ceiling)
 
 
 class SyncTransport:
@@ -167,6 +178,7 @@ class SyncTransport:
         params: QueryParams | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
+        started = time.monotonic()
         for attempt in range(len(_CONNECT_RETRY_DELAYS) + 1):
             try:
                 response = self._client.request(
@@ -182,8 +194,12 @@ class SyncTransport:
                     raise_for_response(response)
                 return response
             except Exception as error:
-                if isinstance(error, _CONNECT_ERRORS) and attempt < len(_CONNECT_RETRY_DELAYS):
-                    time.sleep(_CONNECT_RETRY_DELAYS[attempt])
+                if (
+                    isinstance(error, _CONNECT_ERRORS)
+                    and attempt < len(_CONNECT_RETRY_DELAYS)
+                    and time.monotonic() - started < _RETRY_BUDGET_SECONDS
+                ):
+                    time.sleep(_retry_delay(attempt))
                     continue
                 mapped = transport_error(error)
                 if mapped is error:
@@ -338,6 +354,7 @@ class AsyncTransport:
         params: QueryParams | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
+        started = time.monotonic()
         for attempt in range(len(_CONNECT_RETRY_DELAYS) + 1):
             try:
                 response = await self._client.request(
@@ -353,8 +370,12 @@ class AsyncTransport:
                     raise_for_response(response)
                 return response
             except Exception as error:
-                if isinstance(error, _CONNECT_ERRORS) and attempt < len(_CONNECT_RETRY_DELAYS):
-                    await asyncio.sleep(_CONNECT_RETRY_DELAYS[attempt])
+                if (
+                    isinstance(error, _CONNECT_ERRORS)
+                    and attempt < len(_CONNECT_RETRY_DELAYS)
+                    and time.monotonic() - started < _RETRY_BUDGET_SECONDS
+                ):
+                    await asyncio.sleep(_retry_delay(attempt))
                     continue
                 mapped = transport_error(error)
                 if mapped is error:
