@@ -6,7 +6,9 @@ package auth
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/zalando/go-keyring"
 
@@ -27,7 +29,15 @@ func StoreCredential(cred *Credential, userInfo *UserInfo) error {
 
 	blob := base64.StdEncoding.EncodeToString([]byte(cred.APIKey))
 	if err := keyring.Set(CredentialName, keyringUser, blob); err != nil {
-		// Keyring unavailable: fall back to the config file.
+		// Keyring unavailable: fall back to the config file. The key then
+		// sits there in plain text, so the user must know (docs describe
+		// this fallback as well).
+		path, pathErr := config.Path()
+		display := path
+		if pathErr != nil {
+			display = "~/.huawei/devbox/config.json"
+		}
+		_, _ = fmt.Fprintf(os.Stderr, i18n.T(i18n.Msg.Auth.KeyringFallback)+"\n", display)
 		if err := config.Set(config.KeyAPIKey, cred.APIKey); err != nil {
 			return fmt.Errorf(i18n.T(i18n.Msg.Client.StoreCredentialFailed), err)
 		}
@@ -71,14 +81,17 @@ func LoadUserInfo() (*UserInfo, error) {
 }
 
 // DeleteCredential removes the API key from both the keyring and the config
-// file. Failing to find it is not an error.
+// file. A missing keyring entry is not an error; every other failure is
+// surfaced so `auth logout` only reports success (and stops claiming a
+// logged-in state) when nothing was left behind.
 func DeleteCredential() error {
-	_ = keyring.Delete(CredentialName, keyringUser)
+	if err := keyring.Delete(CredentialName, keyringUser); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		return err
+	}
 	if err := config.Unset(config.KeyAPIKey); err != nil {
 		return err
 	}
-	_ = config.Unset(config.KeyUserInfo)
-	return nil
+	return config.Unset(config.KeyUserInfo)
 }
 
 // userInfoToMap renders userInfo for JSON persistence.

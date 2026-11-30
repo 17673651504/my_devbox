@@ -36,7 +36,7 @@ export DEVBOX_LANG=zh    # 中文提示
 
 ## 配置文件
 
-配置文件位于 `~/.huawei/devbox/config.json`，存储用户信息等本地状态。API Key 优先存放在 OS keyring，不落在配置文件中。
+配置文件位于 `~/.huawei/devbox/config.json`，存储用户信息等本地状态。API Key 优先存放在 OS keyring；当 keyring 不可用时（如无桌面密钥服务的 Linux），登录时会于 stderr 提示，并以明文兜底写入配置文件。
 
 ## 目录
 

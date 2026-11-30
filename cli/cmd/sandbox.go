@@ -188,6 +188,11 @@ func runSandboxList(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	// The server paginates: surface a truncated result instead of silently
+	// dropping everything beyond the current page.
+	if res.NextToken != "" {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), i18n.T(i18n.Msg.Sandbox.ListTruncated))
+	}
 	if len(res.Sandboxes) == 0 && out(cmd) == output.FormatText {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.ListEmpty))
 		return nil

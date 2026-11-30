@@ -102,6 +102,10 @@ func initAuthSessionMessages(msgs *AuthMessages) {
 		ZH: "已退出登录",
 		EN: "Logged out",
 	}
+	msgs.KeyringFallback = Message{
+		ZH: "警告：OS keyring 不可用，API Key 已以明文写入配置文件 %s",
+		EN: "warning: the OS keyring is unavailable; the API key was stored in plain text in the config file %s",
+	}
 	msgs.StatusShort = Message{
 		ZH: "查看当前登录状态",
 		EN: "show the current login state",
@@ -261,6 +265,10 @@ func initSandboxInfoKillMessages(msgs *SandboxMessages) {
 		ZH: "未找到沙箱",
 		EN: "No sandboxes found",
 	}
+	msgs.ListTruncated = Message{
+		ZH: "警告：结果被分页截断，服务端仍有更多数据；使用 --limit 0 可获取全部",
+		EN: "warning: the result is truncated by pagination and the server has more data; pass --limit 0 to fetch everything",
+	}
 	msgs.InvalidState = Message{
 		ZH: "状态 %q 无效（支持: running, paused）",
 		EN: "invalid state %q (supported: running, paused)",
@@ -370,6 +378,14 @@ func initSandboxExecMessages(msgs *SandboxMessages) {
 	msgs.NoProcessID = Message{
 		ZH: "沙箱未返回进程 ID",
 		EN: "sandbox did not return a process id",
+	}
+	msgs.ExecResultUnknown = Message{
+		ZH: "远端命令结果未知，按退出码 %d 退出",
+		EN: "the remote command result is unknown; exiting with code %d",
+	}
+	msgs.ExecNoEndEvent = Message{
+		ZH: "远端命令流已结束但未收到退出事件，结果未知，按退出码 %d 退出",
+		EN: "the remote command stream ended without an exit event; the result is unknown, exiting with code %d",
 	}
 	msgs.StdinAfterExit = Message{
 		ZH: "devbox: 远端命令已退出，stdin 未送达。",

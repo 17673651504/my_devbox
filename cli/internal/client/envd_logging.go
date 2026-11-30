@@ -62,7 +62,9 @@ func requestLogAttrs(req *http.Request) []any {
 			_ = req.Body.Close()
 			req.Body = io.NopCloser(bytes.NewReader(data))
 			if len(data) > 0 {
-				attrs = append(attrs, "body", truncateBody(string(data), len(data)))
+				// Data-plane bodies carry process configs whose envs may
+				// embed credentials: mask sensitive keys before logging.
+				attrs = append(attrs, "body", truncateBody(maskSensitiveKeys(string(data)), len(data)))
 			}
 		}
 	} else if req.Body != nil {
@@ -84,7 +86,7 @@ func logErrorResponse(resp *http.Response, rattrs []any) []any {
 		original: resp.Body,
 	}
 	if len(data) > 0 {
-		rattrs = append(rattrs, "body", truncateBody(string(data), len(data)))
+		rattrs = append(rattrs, "body", truncateBody(maskSensitiveKeys(string(data)), len(data)))
 	}
 	return rattrs
 }
