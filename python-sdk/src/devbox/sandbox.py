@@ -21,7 +21,7 @@ from ._transport import AsyncTransport, SyncTransport
 from .commands import AsyncCommands, Commands
 from .config import ConnectionConfig, gateway_verify_tls
 from .envd import AsyncEnvd, Envd
-from .errors import ConflictError, DevBoxError, NotFoundError, ProtocolError
+from .errors import ConflictError, NotFoundError, ProtocolError
 from .filesystem import AsyncFilesystem, Filesystem
 from .git import AsyncGit, Git
 from .models import (
@@ -90,6 +90,7 @@ class Sandboxes:
             request_timeout=self._request_timeout,
             gateway_url=self._gateway_url,
             owns_control=self._owns_control,
+            owns_sandbox=True,
         )
 
     def connect(self, sandbox_id: str, *, timeout: int = 300) -> Sandbox:
@@ -107,6 +108,7 @@ class Sandboxes:
             request_timeout=self._request_timeout,
             gateway_url=self._gateway_url,
             owns_control=self._owns_control,
+            owns_sandbox=False,
         )
 
     def get(self, sandbox_id: str) -> SandboxInfo:
@@ -189,6 +191,7 @@ class AsyncSandboxes:
             request_timeout=self._request_timeout,
             gateway_url=self._gateway_url,
             owns_control=self._owns_control,
+            owns_sandbox=True,
         )
 
     async def connect(self, sandbox_id: str, *, timeout: int = 300) -> AsyncSandbox:
@@ -206,6 +209,7 @@ class AsyncSandboxes:
             request_timeout=self._request_timeout,
             gateway_url=self._gateway_url,
             owns_control=self._owns_control,
+            owns_sandbox=False,
         )
 
     async def get(self, sandbox_id: str) -> SandboxInfo:
@@ -260,6 +264,7 @@ class Sandbox:
         connection: SandboxConnection,
         *,
         owns_control: bool = False,
+        owns_sandbox: bool = True,
         request_timeout: float = 30.0,
         gateway_url: str | None = None,
     ) -> None:
@@ -267,6 +272,10 @@ class Sandbox:
         self._info = info
         self._connection = connection
         self._owns_control = owns_control
+        # Only handles created via Sandbox.create() own the sandbox; handles
+        # from Sandbox.connect() attach to a caller-owned sandbox and must
+        # not kill it on context-manager exit.
+        self._owns_sandbox = owns_sandbox
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: SyncTransport | None = None
@@ -285,13 +294,12 @@ class Sandbox:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        try:
+        # Cleanup failures always propagate: Python chains them to the
+        # in-flight body exception (__context__), so a failed kill is visible
+        # instead of silently leaving a billed sandbox behind.
+        if self._owns_sandbox:
             self.kill()
-        except DevBoxError:
-            if exc_type is None:
-                raise
-        finally:
-            self.close()
+        self.close()
 
     @property
     def sandbox_id(self) -> str:
@@ -542,6 +550,7 @@ class AsyncSandbox:
         connection: SandboxConnection,
         *,
         owns_control: bool = False,
+        owns_sandbox: bool = True,
         request_timeout: float = 30.0,
         gateway_url: str | None = None,
     ) -> None:
@@ -549,6 +558,10 @@ class AsyncSandbox:
         self._info = info
         self._connection = connection
         self._owns_control = owns_control
+        # Only handles created via AsyncSandbox.create() own the sandbox;
+        # handles from AsyncSandbox.connect() attach to a caller-owned
+        # sandbox and must not kill it on context-manager exit.
+        self._owns_sandbox = owns_sandbox
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: AsyncTransport | None = None
@@ -567,13 +580,12 @@ class AsyncSandbox:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        try:
+        # Cleanup failures always propagate: Python chains them to the
+        # in-flight body exception (__context__), so a failed kill is visible
+        # instead of silently leaving a billed sandbox behind.
+        if self._owns_sandbox:
             await self.kill()
-        except DevBoxError:
-            if exc_type is None:
-                raise
-        finally:
-            await self.close()
+        await self.close()
 
     @property
     def sandbox_id(self) -> str:

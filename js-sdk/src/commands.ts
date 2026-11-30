@@ -164,8 +164,12 @@ export class Commands {
     if (options.background && (options.onStdout || options.onStderr)) {
       throw new TypeError('background output callbacks belong on handle.wait()');
     }
+    // No wall-clock cap by default: timeoutMs aborts the whole event stream,
+    // so the old 60s default killed legitimate long-running commands at 60s
+    // while the remote process kept going. Callers who want a bound pass an
+    // explicit timeoutMs (null disables the cap).
     const handle = await this.start(commandBody(command, options), {
-      timeoutMs: options.timeoutMs === undefined ? 60_000 : options.timeoutMs,
+      timeoutMs: options.timeoutMs === undefined ? null : options.timeoutMs,
       user: options.user,
     });
     if (options.background) {
@@ -181,7 +185,10 @@ export class Commands {
   /** Subscribe to future output from an existing process without replaying earlier output. */
   async connect(pid: number, options: { timeoutMs?: number | null } = {}): Promise<CommandHandle> {
     validatePid(pid);
-    const timeoutMs = options.timeoutMs === undefined ? 60_000 : options.timeoutMs;
+    // Default to no stream timeout: a reconnect handle follows a long-running
+    // process and must not be cut off by a wall-clock abort. Explicit
+    // timeoutMs still caps the stream.
+    const timeoutMs = options.timeoutMs === undefined ? null : options.timeoutMs;
     return CommandHandle.fromProcess(
       pid,
       this,

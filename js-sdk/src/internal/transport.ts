@@ -288,6 +288,8 @@ export class Transport {
   }
 }
 
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
 class ConnectDecoder {
   #buffer: Uint8Array<ArrayBufferLike> = new Uint8Array();
   #ended = false;
@@ -302,6 +304,14 @@ class ConnectDecoder {
     while (this.#buffer.length >= 5) {
       const flags = this.#buffer[0] ?? 0;
       const size = new DataView(this.#buffer.buffer, this.#buffer.byteOffset + 1, 4).getUint32(0);
+      if (size > MAX_FRAME_BYTES) {
+        // A larger advertised size would make the decoder buffer indefinitely
+        // (up to 4 GiB per the u32 header) before a single frame completes;
+        // treat it as a broken or hostile EnvD instead.
+        throw new ProtocolError(
+          `EnvD frame size ${size} exceeds the ${MAX_FRAME_BYTES}-byte limit`,
+        );
+      }
       if (this.#buffer.length < size + 5) {
         break;
       }
