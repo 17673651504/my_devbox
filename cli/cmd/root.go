@@ -2,10 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-// Package cmd defines the cobra command tree for the devbox CLI.
-//
-// Each command is a package-level var (eg. loginCmd), registered to its parent via AddCommand in each file's init().
-// Business errors are uniformly wrapped by runError and printed; main only handles the ExitCode.
+// Package cmd defines the cobra command tree; each command var registers itself in init().
 package cmd
 
 import (
@@ -27,7 +24,6 @@ import (
 // Version is injected via -ldflags "-X .../cmd.Version=...".
 var Version = "dev"
 
-// RootCmd is the root of all subcommands.
 var RootCmd = &cobra.Command{
 	Use:     "devbox",
 	Short:   i18n.T(i18n.Msg.Common.RootShort),
@@ -46,57 +42,17 @@ var RootCmd = &cobra.Command{
 	},
 }
 
-// usageTemplate mirrors cobra v1.10.2's defaultUsageTemplate (command.go) with
-// the Aliases section removed: the pipe notation in Use (eg. sandbox|sbx,
-// create|cr) already exposes the aliases to users, while the Aliases line's
-// first item is the Name()-derived "sandbox|sbx", which would duplicate them.
-// SetUsageTemplate on the root command is inherited by every subcommand.
-// Note: when upgrading cobra, re-sync this template against its
-// defaultUsageTemplate.
-const usageTemplate = `Usage:{{if .Runnable}}
-  {{.UseLine}}{{end}}{{if .HasAvailableSubCommands}}
-  {{.CommandPath}} [command]{{end}}{{if .HasExample}}
-
-Examples:
-{{.Example}}{{end}}{{if .HasAvailableSubCommands}}{{$cmds := .Commands}}{{if eq (len .Groups) 0}}
-
-Available Commands:{{range $cmds}}{{if (or .IsAvailableCommand (eq .Name "help"))}}
-  {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{else}}{{range $group := .Groups}}
-
-{{.Title}}{{range $cmds}}{{if (and (eq .GroupID $group.ID) (or .IsAvailableCommand (eq .Name "help")))}}
-  {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{if not .AllChildCommandsHaveGroup}}
-
-Additional Commands:{{range $cmds}}{{if (and (eq .GroupID "") (or .IsAvailableCommand (eq .Name "help")))}}
-  {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}{{if .HasAvailableLocalFlags}}
-
-Flags:
-{{.LocalFlags.FlagUsages | trimTrailingWhitespaces}}{{end}}{{if .HasAvailableInheritedFlags}}
-
-Global Flags:
-{{.InheritedFlags.FlagUsages | trimTrailingWhitespaces}}{{end}}{{if .HasHelpSubCommands}}
-
-Additional help topics:{{range .Commands}}{{if .IsAdditionalHelpTopicCommand}}
-  {{rpad .CommandPath .CommandPathPadding}} {{.Short}}{{end}}{{end}}{{end}}{{if .HasAvailableSubCommands}}
-
-Use "{{.CommandPath}} [command] --help" for more information about a command.{{end}}
-`
-
 func init() {
-	// Global verbose switch (-v): enables debug logs (including API requests/responses).
-	// After registering -v, cobra's --version flag no longer occupies the -v shorthand.
+	// -v enables debug logs (including API traffic) and keeps cobra's --version off -v.
 	RootCmd.PersistentFlags().BoolP("verbose", "v", false, i18n.T(i18n.Msg.Common.FlagVerbose))
 
-	// --version outputs only the version string itself (the default template adds a "devbox.exe version " prefix).
+	// --version prints the bare version string, without the default "devbox.exe version " prefix.
 	RootCmd.SetVersionTemplate("{{.Version}}\n")
-
-	// Hide the Aliases section to avoid the duplicated "sandbox|sbx, sandbox, sbx" display (see usageTemplate).
-	RootCmd.SetUsageTemplate(usageTemplate)
 
 	RootCmd.AddCommand(authCmd, sandboxCmd, templateCmd)
 }
 
-// runError wraps RunE: on error it silences cobra's usage/error duplication and prints to stderr,
-// except for exit-code carriers which are handled (and exited on) by main.
+// runError silences cobra's usage/error output; exit-code carriers are left to main.
 func runError(fn func(cmd *cobra.Command, args []string) error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		err := fn(cmd, args)
@@ -111,21 +67,18 @@ func runError(fn func(cmd *cobra.Command, args []string) error) func(cmd *cobra.
 	}
 }
 
-// newClient builds the API client. The API key resolution order: command line
-// override > HW_DEVBOX_API_KEY env var > stored credentials (keyring first, config file fallback),
-// see auth.ReadValidAPIKey.
+// newClient builds the API client; the key is the flag, HW_DEVBOX_API_KEY or stored credentials.
 func newClient() (*client.Client, error) {
 	apiKey := ""
 	if cred := auth.ReadValidAPIKey(); cred != nil {
 		apiKey = cred.APIKey
 	}
-	// Stamped here (not in init) so the version lands at the single client
-	// construction point, without an init-time cross-package dependency.
+	// Set here, not in init, to avoid an init-time cross-package dependency.
 	client.UserAgent = "devbox-cli/" + Version
 	return client.New(config.DefaultServer, apiKey, &http.Client{Timeout: client.DefaultHTTPTimeout})
 }
 
-// out returns the format for the command's --format flag (unregistered or invalid falls back to pretty/text).
+// out returns the parsed --format value, falling back to text when unregistered or invalid.
 func out(cmd *cobra.Command) output.Format {
 	f, err := cmd.Flags().GetString("format")
 	if err != nil {

@@ -13,8 +13,6 @@ import (
 )
 
 func init() {
-	// enableVT enables ANSI escape sequence processing on a Windows console
-	// output handle so remote PTY output renders correctly.
 	enableVT = func(f *os.File) error {
 		h := windows.Handle(f.Fd())
 		var mode uint32

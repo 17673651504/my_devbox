@@ -6,6 +6,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,20 +17,33 @@ import (
 	"github.com/huaweicloud/devspace-devbox/cli/internal/mask"
 )
 
-// maxLoggedBody bounds how many body bytes are written to the debug log;
-// larger bodies are truncated in the log but delivered intact.
+// maxLoggedBody bounds body bytes written to the debug log; larger bodies still pass through.
 const maxLoggedBody = 2048
 
-// maxBodyForLog bounds how large a body may be buffered for logging; bigger
-// bodies stream through untouched and are logged as a placeholder, so a huge
-// payload can never balloon the memory footprint of a -v run.
+// maxBodyForLog bounds the body size buffered for logging; larger bodies log a placeholder.
 const maxBodyForLog = 1 << 20 // 1 MiB
 
-// loggingTransport logs API requests and responses at debug level so that
-// `-v` runs show the full HTTP traffic: request method/URL/body and response
-// bodies. The API key is never logged in clear text.
+// loggingTransport logs API traffic at debug level for -v; the API key is never logged in clear.
 type loggingTransport struct {
 	base http.RoundTripper
+}
+
+// debugEnabled reports whether debug logging is on for ctx; both transports skip work otherwise.
+func debugEnabled(ctx context.Context) bool {
+	return slog.Default().Enabled(ctx, slog.LevelDebug)
+}
+
+// requestBaseAttrs returns the method and URL attributes shared by every request/response log.
+func requestBaseAttrs(req *http.Request) []any {
+	return []any{"method", req.Method, "url", req.URL.String()}
+}
+
+// apiKeyAttr returns the masked API key attribute; the key is never logged in clear.
+func apiKeyAttr(req *http.Request) []any {
+	if key := req.Header.Get(headerAPIKey); key != "" {
+		return []any{"x_api_key", mask.Key(key)}
+	}
+	return nil
 }
 
 func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -40,60 +54,37 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return resp, err
 }
 
-// logRequest emits the debug log for an outgoing request, buffering small
-// bodies so the round trip still sees the full payload.
+// logRequest buffers small bodies so the round trip still sees the full payload.
 func (t *loggingTransport) logRequest(req *http.Request) {
-	if !slog.Default().Enabled(req.Context(), slog.LevelDebug) {
+	if !debugEnabled(req.Context()) {
 		return
 	}
-	attrs := []any{
-		"method", req.Method,
-		"url", req.URL.String(),
-	}
-	if req.Body != nil && req.ContentLength <= maxBodyForLog {
-		if data, err := io.ReadAll(req.Body); err == nil {
-			_ = req.Body.Close()
-			req.Body = io.NopCloser(bytes.NewReader(data))
-			if len(data) > 0 {
-				attrs = append(attrs, "body", truncateBody(maskSensitiveKeys(string(data)), len(data)))
-			}
-		}
-	} else if req.Body != nil {
-		attrs = append(attrs, "body", fmt.Sprintf("<omitted: %d bytes>", req.ContentLength))
-	}
-	if key := req.Header.Get(headerAPIKey); key != "" {
-		attrs = append(attrs, "x_api_key", mask.Key(key))
-	}
+	attrs := requestBaseAttrs(req)
+	attrs = append(attrs, requestBodyAttrs(req, fmt.Sprintf("<omitted: %d bytes>", req.ContentLength))...)
+	attrs = append(attrs, apiKeyAttr(req)...)
 	slog.DebugContext(req.Context(), "devbox api request", attrs...)
 }
 
-// logResponse emits the debug log for a completed round trip, buffering small
-// response bodies so the caller still sees the full payload.
+// logResponse buffers small bodies so the caller still sees the full payload.
 func (t *loggingTransport) logResponse(req *http.Request, resp *http.Response, start time.Time, err error) {
-	if !slog.Default().Enabled(req.Context(), slog.LevelDebug) {
+	if !debugEnabled(req.Context()) {
 		return
 	}
-	attrs := []any{
-		"method", req.Method,
-		"url", req.URL.String(),
-		"elapsed_ms", time.Since(start).Milliseconds(),
-	}
-	if key := req.Header.Get(headerAPIKey); key != "" {
-		attrs = append(attrs, "x_api_key", mask.Key(key))
-	}
+	attrs := append(requestBaseAttrs(req), "elapsed_ms", time.Since(start).Milliseconds())
+	attrs = append(attrs, apiKeyAttr(req)...)
 	if err != nil {
 		slog.DebugContext(req.Context(), "devbox api request failed", append(attrs, "error", err)...)
 		return
 	}
 
 	if resp.Body != nil && resp.ContentLength <= maxBodyForLog {
-		data, readErr := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		resp.Body = io.NopCloser(bytes.NewReader(data))
-		if readErr == nil {
-			attrs = append(attrs, "body", truncateBody(maskSensitiveKeys(string(data)), len(data)))
-		} else {
+		var preview string
+		var readErr error
+		resp.Body, preview, readErr = bufferBodyPrefix(resp.Body, maxBodyForLog)
+		if readErr != nil {
 			attrs = append(attrs, "body", fmt.Sprintf("<unreadable: %v>", readErr))
+		} else if preview != "" {
+			attrs = append(attrs, "body", preview)
 		}
 	} else if resp.Body != nil {
 		attrs = append(attrs, "body", fmt.Sprintf("<omitted: %d bytes>", resp.ContentLength))
@@ -106,7 +97,59 @@ func (t *loggingTransport) logResponse(req *http.Request, resp *http.Response, s
 		)...)
 }
 
-// truncateBody bounds a body string for the debug log.
+// bufferBodyPrefix reads at most limit bytes of body for the log and returns a body that replays
+// them before the remaining stream, so the caller still sees the full payload.
+func bufferBodyPrefix(body io.ReadCloser, limit int64) (io.ReadCloser, string, error) {
+	data, err := io.ReadAll(io.LimitReader(body, limit))
+	restored := &prefixedReadCloser{
+		Reader:   io.MultiReader(bytes.NewReader(data), body),
+		original: body,
+	}
+	if len(data) == 0 {
+		return restored, "", err
+	}
+	return restored, bodyPreview(data), err
+}
+
+// prefixedReadCloser prepends the buffered prefix and delegates Close to the original body.
+type prefixedReadCloser struct {
+	io.Reader // MultiReader(buffered prefix, original body)
+	original  io.ReadCloser
+}
+
+func (p *prefixedReadCloser) Close() error {
+	return p.original.Close()
+}
+
+// bodyPreview masks credential fields and bounds body bytes for the debug log.
+func bodyPreview(data []byte) string {
+	return truncateBody(maskSensitiveKeys(string(data)), len(data))
+}
+
+// requestBodyAttrs returns the "body" attribute for a request, buffering small bodies so the
+// round trip still sees the full payload. Bodies of unknown length or above maxBodyForLog are
+// never read; they are logged as unreadBody instead, or skipped when unreadBody is empty.
+func requestBodyAttrs(req *http.Request, unreadBody string) []any {
+	if req.Body == nil {
+		return nil
+	}
+	if req.ContentLength >= 0 && req.ContentLength <= maxBodyForLog {
+		if data, err := io.ReadAll(req.Body); err == nil {
+			_ = req.Body.Close()
+			req.Body = io.NopCloser(bytes.NewReader(data))
+			if len(data) > 0 {
+				// Bodies may carry env credentials: mask sensitive keys before logging.
+				return []any{"body", bodyPreview(data)}
+			}
+			return nil
+		}
+	}
+	if unreadBody == "" {
+		return nil
+	}
+	return []any{"body", unreadBody}
+}
+
 func truncateBody(body string, total int) string {
 	if len(body) > maxLoggedBody {
 		return body[:maxLoggedBody] + fmt.Sprintf("... (%d bytes total)", total)
@@ -114,18 +157,13 @@ func truncateBody(body string, total int) string {
 	return body
 }
 
-// sensitiveBodyKeys lists the JSON body fields that carry connection
-// credentials; their values are masked before any body reaches the debug log
-// (the envd relay cookie and the X-API-Key header are masked separately).
+// sensitiveBodyKeys lists the JSON credential fields masked before any body reaches the log.
 var sensitiveBodyKeys = map[string]struct{}{
 	"connectToken":    {},
 	"envdAccessToken": {},
 }
 
-// maskSensitiveKeys masks credential fields inside a JSON body (objects and
-// arrays, recursively) so `-v` runs never log a connect token in clear text.
-// Bodies that are not valid JSON are returned unchanged; the caller's body
-// string is only used for logging, so re-marshaling never affects behavior.
+// maskSensitiveKeys masks credential fields inside a JSON body; non-JSON bodies pass through.
 func maskSensitiveKeys(body string) string {
 	var v any
 	if err := json.Unmarshal([]byte(body), &v); err != nil {
@@ -138,8 +176,6 @@ func maskSensitiveKeys(body string) string {
 	return string(out)
 }
 
-// maskJSONValue walks a decoded JSON value and masks the string values of
-// sensitive keys (see sensitiveBodyKeys) at any nesting depth.
 func maskJSONValue(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -154,8 +190,6 @@ func maskJSONValue(v any) any {
 	}
 }
 
-// maskJSONMap masks sensitive string values of a decoded JSON object and
-// recurses into nested containers.
 func maskJSONMap(m map[string]any) map[string]any {
 	for k, item := range m {
 		if _, sensitive := sensitiveBodyKeys[k]; sensitive {

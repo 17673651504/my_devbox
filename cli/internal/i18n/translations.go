@@ -17,7 +17,6 @@ func init() {
 	}
 }
 
-// commonMessages returns the localized strings of the common messages.
 func commonMessages() CommonMessages {
 	return CommonMessages{
 		RootShort: Message{
@@ -38,7 +37,6 @@ func commonMessages() CommonMessages {
 	}
 }
 
-// authMessages returns the localized strings of the auth messages.
 func authMessages() AuthMessages {
 	var msgs AuthMessages
 	initAuthSessionMessages(&msgs)
@@ -47,7 +45,6 @@ func authMessages() AuthMessages {
 	return msgs
 }
 
-// initAuthSessionMessages fills the auth message group session.
 func initAuthSessionMessages(msgs *AuthMessages) {
 	msgs.AuthShort = Message{
 		ZH: "登录 DevBox 沙箱管理器",
@@ -112,7 +109,6 @@ func initAuthSessionMessages(msgs *AuthMessages) {
 	}
 }
 
-// initAuthStatusMessages fills the auth message group status.
 func initAuthStatusMessages(msgs *AuthMessages) {
 	msgs.NotLoggedIn = Message{
 		ZH: "未登录",
@@ -165,7 +161,6 @@ func initAuthStatusMessages(msgs *AuthMessages) {
 	}
 }
 
-// initAuthCallbackMessages fills the auth message group callback.
 func initAuthCallbackMessages(msgs *AuthMessages) {
 	msgs.CallbackBizError = Message{
 		ZH: "登录失败: %s: %s\n请前往管理页面删除 API Key 后重试。API Key 管理页面： %s",
@@ -173,29 +168,8 @@ func initAuthCallbackMessages(msgs *AuthMessages) {
 			"Please go to the management page to delete API keys and try again. " +
 			"API key management page: %s",
 	}
-	msgs.CallbackForbidden = Message{
-		ZH: "来源校验失败",
-		EN: "forbidden",
-	}
-	msgs.CallbackNoMethod = Message{
-		ZH: "仅支持 POST 请求",
-		EN: "method not allowed",
-	}
-	msgs.CallbackBadBody = Message{
-		ZH: "请求体无效",
-		EN: "bad request",
-	}
-	msgs.CallbackLoginFail = Message{
-		ZH: "登录失败",
-		EN: "login failed",
-	}
-	msgs.CallbackMissingKey = Message{
-		ZH: "缺少 API Key",
-		EN: "missing api key",
-	}
 }
 
-// sandboxMessages returns the localized strings of the sandbox messages.
 func sandboxMessages() SandboxMessages {
 	var msgs SandboxMessages
 	initSandboxCommandMessages(&msgs)
@@ -207,7 +181,6 @@ func sandboxMessages() SandboxMessages {
 	return msgs
 }
 
-// initSandboxCommandMessages fills the sandbox message group command.
 func initSandboxCommandMessages(msgs *SandboxMessages) {
 	msgs.SandboxShort = Message{
 		ZH: "管理沙箱",
@@ -259,7 +232,6 @@ func initSandboxCommandMessages(msgs *SandboxMessages) {
 	}
 }
 
-// initSandboxInfoKillMessages fills the sandbox message group infoKill.
 func initSandboxInfoKillMessages(msgs *SandboxMessages) {
 	msgs.ListEmpty = Message{
 		ZH: "未找到沙箱",
@@ -316,7 +288,6 @@ func initSandboxInfoKillMessages(msgs *SandboxMessages) {
 	}
 }
 
-// initSandboxLifecycleMessages fills the sandbox message group lifecycle.
 func initSandboxLifecycleMessages(msgs *SandboxMessages) {
 	msgs.FlagKillMetadata = Message{
 		ZH: "与 --all 一起使用时按元数据过滤",
@@ -373,7 +344,6 @@ func initSandboxLifecycleMessages(msgs *SandboxMessages) {
 	}
 }
 
-// initSandboxExecMessages fills the sandbox message group exec.
 func initSandboxExecMessages(msgs *SandboxMessages) {
 	msgs.NoProcessID = Message{
 		ZH: "沙箱未返回进程 ID",
@@ -433,7 +403,6 @@ func initSandboxExecMessages(msgs *SandboxMessages) {
 	}
 }
 
-// initSandboxSessionFlagMessages fills the sandbox message group sessionFlag.
 func initSandboxSessionFlagMessages(msgs *SandboxMessages) {
 	msgs.FlagEnv = Message{
 		ZH: "环境变量 key=value（可重复）",
@@ -485,7 +454,6 @@ func initSandboxSessionFlagMessages(msgs *SandboxMessages) {
 	}
 }
 
-// initSandboxListFlagMessages fills the sandbox message group listFlag.
 func initSandboxListFlagMessages(msgs *SandboxMessages) {
 	msgs.TunnelExpired = Message{
 		ZH: "沙箱 %s 的原隧道已过期，重复连接不会恢复原地址；请联系支持，或销毁后重建沙箱",
@@ -539,7 +507,6 @@ func initSandboxListFlagMessages(msgs *SandboxMessages) {
 	}
 }
 
-// templateMessages returns the localized strings of the template messages.
 func templateMessages() TemplateMessages {
 	return TemplateMessages{
 		TemplateShort: Message{
@@ -557,7 +524,6 @@ func templateMessages() TemplateMessages {
 	}
 }
 
-// clientMessages returns the localized strings of the client messages.
 func clientMessages() ClientMessages {
 	var msgs ClientMessages
 	initClientHTTPMessages(&msgs)
@@ -565,7 +531,6 @@ func clientMessages() ClientMessages {
 	return msgs
 }
 
-// initClientHTTPMessages fills the client message group hTTP.
 func initClientHTTPMessages(msgs *ClientMessages) {
 	msgs.Unauthorized = Message{
 		ZH: "API Key 无效或已被禁用",
@@ -609,7 +574,6 @@ func initClientHTTPMessages(msgs *ClientMessages) {
 	}
 }
 
-// initClientVerifyMessages fills the client message group verify.
 func initClientVerifyMessages(msgs *ClientMessages) {
 	msgs.VerifyFailed = Message{
 		ZH: "API Key 校验失败：%w",
@@ -649,7 +613,6 @@ func initClientVerifyMessages(msgs *ClientMessages) {
 	}
 }
 
-// parseMessages returns the localized strings of the parse messages.
 func parseMessages() ParseMessages {
 	return ParseMessages{
 		ExpectedKeyValue: Message{
@@ -659,7 +622,6 @@ func parseMessages() ParseMessages {
 	}
 }
 
-// configMessages returns the localized strings of the config messages.
 func configMessages() ConfigMessages {
 	return ConfigMessages{
 		ReadConfigFileFailed: Message{
@@ -689,7 +651,6 @@ func configMessages() ConfigMessages {
 	}
 }
 
-// outputMessages returns the localized strings of the output messages.
 func outputMessages() OutputMessages {
 	return OutputMessages{
 		UnknownFormat: Message{

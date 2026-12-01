@@ -14,23 +14,20 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/huaweicloud/devspace-devbox/cli/internal/api/grpc/process"
-	"github.com/huaweicloud/devspace-devbox/cli/internal/api/rest/manager"
+	"github.com/huaweicloud/devspace-devbox/cli/api/grpc/process"
+	"github.com/huaweicloud/devspace-devbox/cli/api/rest/manager"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/client"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/helpers"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/i18n"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/output"
 )
 
-// sandboxCmd implements `devbox sandbox`.
 var sandboxCmd = &cobra.Command{
-	// The "sandbox|sbx" in Use is only for help display; matching relies on Aliases.
-	Use:     "sandbox|sbx",
-	Aliases: []string{"sandbox", "sbx"},
+	Use:     "sandbox",
+	Aliases: []string{"sbx"},
 	Short:   i18n.T(i18n.Msg.Sandbox.SandboxShort),
 }
 
-// sandboxCreateCmd's flag bound variables.
 var (
 	sandboxCreateTimeout            int32
 	sandboxCreateMetadata           []string
@@ -44,28 +41,27 @@ var (
 	sandboxCreateUser               string
 )
 
-// sandboxCreateCmd implements `devbox sandbox create <templateID|alias>`, corresponding to POST /sandboxes.
-// Aligned with e2b: by default the terminal opens right after creation; --detach only creates.
+// POST /sandboxes. e2b parity: opens a terminal by default; --detach only creates.
 var sandboxCreateCmd = &cobra.Command{
-	Use:     "create|cr <templateID|alias>",
-	Aliases: []string{"create", "cr"},
+	Use:     "create <templateID|alias>",
+	Aliases: []string{"cr"},
 	Short:   i18n.T(i18n.Msg.Sandbox.CreateShort),
 	Args:    cobra.ExactArgs(1),
 	RunE:    runError(runSandboxCreate),
 }
 
-// buildCreateRequest validates the create flags and assembles the Manager
-// request. envMap holds the terminal session environment parsed from -e.
+// buildCreateRequest validates flags and builds the request; envMap is the session env from
+// -e, not sandbox-level envVars (e2b parity).
 func buildCreateRequest(cmd *cobra.Command, templateID string) (manager.NewSandbox, map[string]string, error) {
 	req := manager.NewSandbox{TemplateID: templateID}
 	if cmd.Flags().Changed("timeout") {
 		if err := helpers.ValidateTimeoutSeconds(sandboxCreateTimeout); err != nil {
 			return req, nil, err
 		}
-		req.Timeout = manager.PInt32(sandboxCreateTimeout)
+		req.Timeout = new(sandboxCreateTimeout)
 	}
 	if cmd.Flags().Changed("build-id") {
-		req.BuildID = manager.PString(sandboxCreateBuildID)
+		req.BuildID = new(sandboxCreateBuildID)
 	}
 	metadata, err := helpers.ParseMetadata(sandboxCreateMetadata)
 	if err != nil {
@@ -76,7 +72,6 @@ func buildCreateRequest(cmd *cobra.Command, templateID string) (manager.NewSandb
 	if err != nil {
 		return req, nil, fmt.Errorf(i18n.T(i18n.Msg.Sandbox.InvalidEnv), err)
 	}
-	// Aligned with e2b: -e only sets the terminal session's environment variables (sandbox-level envVars are not written).
 	if cmd.Flags().Changed("lifecycle.ontimeout") {
 		ot := manager.SandboxLifecycleOnTimeout(sandboxCreateOnTimeout)
 		if !ot.Valid() {
@@ -90,15 +85,13 @@ func buildCreateRequest(cmd *cobra.Command, templateID string) (manager.NewSandb
 		return req, nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.AutoResumeRequires))
 	}
 
-	// Only submitted when the user explicitly passes the flag; omitted otherwise.
+	// Omitted unless the flag is passed, so the server-side default applies.
 	if cmd.Flags().Changed("network.allow-public-traffic") {
 		req.Network = &manager.SandboxNetwork{AllowPublicTraffic: sandboxCreateNetworkAllowPublic}
 	}
 	return req, envMap, nil
 }
 
-// runSandboxCreate validates the input, creates the sandbox and opens the
-// interactive terminal unless --detach is given.
 func runSandboxCreate(cmd *cobra.Command, args []string) error {
 	if err := helpers.ValidateTemplateID(args[0]); err != nil {
 		return err
@@ -116,13 +109,11 @@ func runSandboxCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// --detach: create only, print the sandbox ID and exit.
 	if sandboxCreateDetach {
 		fmt.Println(sb.SandboxID)
 		return nil
 	}
 
-	// Default: open the interactive terminal.
 	return helpers.RunTerminalSession(cmd.Context(), cmd.OutOrStdout(), os.Stdin, os.Stdout,
 		helpers.TerminalSessionOptions{
 			Sandbox: sb,
@@ -133,7 +124,6 @@ func runSandboxCreate(cmd *cobra.Command, args []string) error {
 		})
 }
 
-// sandboxListCmd's flag bound variables.
 var (
 	sandboxListMetadata     string
 	sandboxListStates       []string
@@ -144,33 +134,28 @@ var (
 	sandboxListFormat       string
 )
 
-// sandboxListCmd implements `devbox sandbox list`, corresponding to GET /sandboxes.
+// GET /sandboxes.
 var sandboxListCmd = &cobra.Command{
-	Use:     "list|ls",
-	Aliases: []string{"list", "ls"},
+	Use:     "list",
+	Aliases: []string{"ls"},
 	Short:   i18n.T(i18n.Msg.Sandbox.ListShort),
 	Args:    cobra.NoArgs,
 	RunE:    runError(runSandboxList),
 }
 
-// sandboxListLimitMax is the API upper bound for the list limit parameter.
+// sandboxListLimitMax is the API upper bound for --limit.
 const sandboxListLimitMax = 1000
 
-// sandboxListDefaultLimit is the default --limit value for sandbox list.
 const sandboxListDefaultLimit int32 = 100
 
-// defaultSandboxTimeout is the default TTL in seconds for sandbox create and
-// timeout commands (aligned with the service default).
+// defaultSandboxTimeout is the TTL default in seconds for create/timeout/refresh.
 const defaultSandboxTimeout = 300
 
-// runSandboxList validates the filters, queries the sandboxes and prints them
-// as a table or JSON.
 func runSandboxList(cmd *cobra.Command, _ []string) error {
 	c, err := newClient()
 	if err != nil {
 		return err
 	}
-	// Validate order/time before assembling params so nothing is set twice.
 	if sandboxListOrder != "" && sandboxListOrder != "asc" && sandboxListOrder != "desc" {
 		return fmt.Errorf(i18n.T(i18n.Msg.Sandbox.InvalidOrder), sandboxListOrder)
 	}
@@ -188,8 +173,7 @@ func runSandboxList(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	// The server paginates: surface a truncated result instead of silently
-	// dropping everything beyond the current page.
+	// The server paginates; warn rather than silently dropping results past page one.
 	if res.NextToken != "" {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), i18n.T(i18n.Msg.Sandbox.ListTruncated))
 	}
@@ -200,8 +184,7 @@ func runSandboxList(cmd *cobra.Command, _ []string) error {
 	return printSandboxList(cmd, res.Sandboxes)
 }
 
-// buildListParams validates the list flag values and assembles the query
-// parameters; validation happens before assembly so nothing is set twice.
+// buildListParams validates the flag values and assembles the query parameters.
 func buildListParams(cmd *cobra.Command) (*manager.ListSandboxesParams, error) {
 	if sandboxListOrder != "" && sandboxListOrder != "asc" && sandboxListOrder != "desc" {
 		return nil, fmt.Errorf(i18n.T(i18n.Msg.Sandbox.InvalidOrder), sandboxListOrder)
@@ -224,7 +207,7 @@ func buildListParams(cmd *cobra.Command) (*manager.ListSandboxesParams, error) {
 		}
 		params.State = &states
 	}
-	// Aligned with e2b: 0 means no limit (the limit parameter is not sent).
+	// e2b parity: 0 means no limit (the parameter is not sent).
 	if sandboxListLimit < 0 || sandboxListLimit > sandboxListLimitMax {
 		return nil, fmt.Errorf(i18n.T(i18n.Msg.Sandbox.InvalidLimit), sandboxListLimit)
 	}
@@ -234,8 +217,7 @@ func buildListParams(cmd *cobra.Command) (*manager.ListSandboxesParams, error) {
 	return params, nil
 }
 
-// printSandboxList renders sandboxes as JSON (sensitive fields redacted) or a
-// fixed-column table.
+// printSandboxList renders JSON (sensitive fields redacted) or a fixed-column table.
 func printSandboxList(cmd *cobra.Command, sandboxes []manager.Sandbox) error {
 	jsonSandboxes := make([]map[string]any, 0, len(sandboxes))
 	for i := range sandboxes {
@@ -265,19 +247,17 @@ func printSandboxList(cmd *cobra.Command, sandboxes []manager.Sandbox) error {
 	})
 }
 
-// sandboxInfoCmd implements `devbox sandbox info <sandboxID>`, corresponding to GET /sandboxes/{id}.
 var sandboxInfoFormat string
 
+// GET /sandboxes/{id}.
 var sandboxInfoCmd = &cobra.Command{
-	Use:     "info|in <sandboxID>",
-	Aliases: []string{"info", "in"},
+	Use:     "info <sandboxID>",
+	Aliases: []string{"in"},
 	Short:   i18n.T(i18n.Msg.Sandbox.InfoShort),
 	Args:    cobra.ExactArgs(1),
 	RunE:    runError(runSandboxInfo),
 }
 
-// runSandboxInfo fetches one sandbox and prints its details as key-value
-// pairs or JSON.
 func runSandboxInfo(cmd *cobra.Command, args []string) error {
 	if err := helpers.ValidateSandboxID(args[0]); err != nil {
 		return err
@@ -301,33 +281,30 @@ func runSandboxInfo(cmd *cobra.Command, args []string) error {
 		{Key: "Disk(MB)", Value: strconv.Itoa(int(sb.DiskSizeMB))},
 		{Key: "Lifecycle", Value: output.JSONString(sb.Lifecycle)},
 		{Key: "Metadata", Value: output.FormatMetadata(sb.Metadata)},
-		{Key: "Tunnel ID", Value: output.Dash(helpers.StrFromPtr(sb.TunnelId))},
-		{Key: "Domain", Value: output.Dash(helpers.StrFromPtr(sb.Domain))},
+		{Key: "Tunnel ID", Value: output.OrDash(helpers.StrFromPtr(sb.TunnelId))},
+		{Key: "Domain", Value: output.OrDash(helpers.StrFromPtr(sb.Domain))},
 	}
 	return output.Print(cmd.OutOrStdout(), out(cmd), output.Spec{JSON: helpers.SandboxJSON(sb), KV: kv})
 }
 
-// sandboxKillCmd's flag bound variables.
 var (
 	sandboxKillAll      bool
 	sandboxKillState    []string
 	sandboxKillMetadata string
 )
 
-// sandboxKillCmd implements `devbox sandbox kill [sandboxID...]`, corresponding to DELETE /sandboxes/{id}.
-// Aligned with e2b: multiple IDs are killed one by one, or --all kills in batch
-// filtered by state/metadata (mutually exclusive with IDs).
+// DELETE /sandboxes/{id}. IDs are killed one by one, or --all kills a filtered batch
+// (mutually exclusive with IDs).
 var sandboxKillCmd = &cobra.Command{
-	Use:     "kill|kl [sandboxID...]",
-	Aliases: []string{"kill", "kl"},
+	Use:     "kill [sandboxID...]",
+	Aliases: []string{"kl"},
 	Short:   i18n.T(i18n.Msg.Sandbox.KillShort),
 	Args:    cobra.ArbitraryArgs,
 	RunE:    runError(runSandboxKill),
 }
 
-// resolveKillTargets returns the sandbox IDs to delete: the explicit args, or
-// with --all a full listing filtered by state/metadata (the state defaults to
-// running). The two targeting modes are mutually exclusive.
+// resolveKillTargets returns the IDs to delete: the explicit args, or with --all every
+// page of a listing filtered by state (default running) and metadata.
 func resolveKillTargets(cmd *cobra.Command, c *client.Client, args []string) ([]string, error) {
 	if !sandboxKillAll {
 		if len(args) == 0 {
@@ -362,13 +339,11 @@ func resolveKillTargets(cmd *cobra.Command, c *client.Client, args []string) ([]
 		if res.NextToken == "" {
 			break
 		}
-		params.NextToken = manager.PString(res.NextToken)
+		params.NextToken = new(res.NextToken)
 	}
 	return ids, nil
 }
 
-// runSandboxKill resolves the target sandbox IDs (explicit args or --all
-// filtered by state/metadata) and deletes them one by one.
 func runSandboxKill(cmd *cobra.Command, args []string) error {
 	c, err := newClient()
 	if err != nil {
@@ -387,8 +362,7 @@ func runSandboxKill(cmd *cobra.Command, args []string) error {
 	failed := 0
 	for _, id := range ids {
 		if err := c.DeleteSandbox(cmd.Context(), id); err != nil {
-			// Aligned with e2b: failures do not abort the remaining kills,
-			// but the command exits non-zero when any deletion failed.
+			// A failure does not abort the remaining kills; the command still exits non-zero.
 			failed++
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s: %v\n", id, err)
 			continue
@@ -401,19 +375,17 @@ func runSandboxKill(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// sandboxResumeCmd's flag bound variables.
 var sandboxResumeTimeout int32
 
-// sandboxPauseCmd implements `devbox sandbox pause <sandboxID>`, corresponding to POST /sandboxes/{id}/pause.
+// POST /sandboxes/{id}/pause.
 var sandboxPauseCmd = &cobra.Command{
-	Use:     "pause|ps <sandboxID>",
-	Aliases: []string{"pause", "ps"},
+	Use:     "pause <sandboxID>",
+	Aliases: []string{"ps"},
 	Short:   i18n.T(i18n.Msg.Sandbox.PauseShort),
 	Args:    cobra.ExactArgs(1),
 	RunE:    runError(runSandboxPause),
 }
 
-// runSandboxPause pauses one sandbox.
 func runSandboxPause(cmd *cobra.Command, args []string) error {
 	if err := helpers.ValidateSandboxID(args[0]); err != nil {
 		return err
@@ -429,19 +401,17 @@ func runSandboxPause(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// sandboxResumeCmd implements `devbox sandbox resume <sandboxID>`, corresponding to POST /sandboxes/{id}/resume.
+// POST /sandboxes/{id}/resume.
 var sandboxResumeCmd = &cobra.Command{
-	Use:     "resume|rs <sandboxID>",
-	Aliases: []string{"resume", "rs"},
+	Use:     "resume <sandboxID>",
+	Aliases: []string{"rs"},
 	Short:   i18n.T(i18n.Msg.Sandbox.ResumeShort),
 	Args:    cobra.ExactArgs(1),
 	RunE:    runError(runSandboxResume),
 }
 
-// runSandboxResume resumes one paused sandbox; an explicit -t overrides the TTL.
-// translateTunnelError maps the Manager's HTTP 409 tunnel error codes on
-// connect/resume (see the sandboxes API "tunnel errors" section) to
-// actionable localized messages; any other error passes through unchanged.
+// translateTunnelError maps the Manager's 409 tunnel error codes on connect/resume to
+// localized messages; others pass through.
 func translateTunnelError(err error, sandboxID string) error {
 	switch client.APIErrorCode(err) {
 	case client.TunnelExpiredCode:
@@ -453,10 +423,8 @@ func translateTunnelError(err error, sandboxID string) error {
 	}
 }
 
-// prepareSandboxRef validates the sandbox id and builds the timeout option for
-// the commands that establish a session: with -t omitted the timeout field is
-// not sent (the sandbox keeps its current TTL); an explicit value is validated
-// and set.
+// prepareSandboxRef validates the ID and builds the -t option; when omitted the sandbox
+// keeps its current TTL.
 func prepareSandboxRef(
 	cmd *cobra.Command, args []string, timeoutValue int32,
 ) (*client.Client, manager.TimeoutOption, error) {
@@ -472,7 +440,7 @@ func prepareSandboxRef(
 		if err := helpers.ValidateTimeoutSeconds(timeoutValue); err != nil {
 			return nil, manager.TimeoutOption{}, err
 		}
-		opt.Timeout = manager.PInt32(timeoutValue)
+		opt.Timeout = new(timeoutValue)
 	}
 	return c, opt, nil
 }
@@ -486,12 +454,11 @@ func runSandboxResume(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return translateTunnelError(err, args[0])
 	}
-	// Aligned with e2b: single-line output, no fields.
+	// Single-line output, no fields (e2b parity).
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.Resumed)+"\n", args[0])
 	return nil
 }
 
-// sandboxConnectCmd's flag bound variables.
 var (
 	sandboxConnectTimeout int32
 	sandboxConnectCwd     string
@@ -499,20 +466,16 @@ var (
 	sandboxConnectUser    string
 )
 
-// sandboxConnectCmd implements `devbox sandbox connect <sandboxID>`, corresponding to POST /sandboxes/{id}/connect.
-// After obtaining the connection credentials the interactive terminal opens (aligned with e2b's connect):
-// the local terminal becomes the sandbox shell; type exit to leave.
+// POST /sandboxes/{id}/connect.
 var sandboxConnectCmd = &cobra.Command{
-	Use:     "connect|cn <sandboxID>",
-	Aliases: []string{"connect", "cn"},
+	Use:     "connect <sandboxID>",
+	Aliases: []string{"cn"},
 	Short:   i18n.T(i18n.Msg.Sandbox.ConnectShort),
 	Args:    cobra.ExactArgs(1),
 	RunE:    runError(runSandboxConnect),
 }
 
-// runSandboxConnect obtains the connection credentials and opens the
-// interactive terminal (aligned with e2b's connect): the local terminal
-// becomes the sandbox shell; type exit to leave.
+// runSandboxConnect obtains credentials, then hands the local terminal to the sandbox shell.
 func runSandboxConnect(cmd *cobra.Command, args []string) error {
 	c, opt, err := prepareSandboxRef(cmd, args, sandboxConnectTimeout)
 	if err != nil {
@@ -536,20 +499,18 @@ func runSandboxConnect(cmd *cobra.Command, args []string) error {
 		})
 }
 
-// sandboxTimeoutCmd's flag bound variables.
 var sandboxTimeoutValue int32
 
-// sandboxTimeoutCmd implements `devbox sandbox timeout <sandboxID>`, corresponding to POST /sandboxes/{id}/timeout.
+// POST /sandboxes/{id}/timeout.
 var sandboxTimeoutCmd = &cobra.Command{
-	Use:     "timeout|to <sandboxID>",
-	Aliases: []string{"timeout", "to"},
+	Use:     "timeout <sandboxID>",
+	Aliases: []string{"to"},
 	Short:   i18n.T(i18n.Msg.Sandbox.TimeoutShort),
 	Args:    cobra.ExactArgs(1),
 	RunE:    runError(runSandboxTimeout),
 }
 
-// runSandboxTimeout sets the sandbox TTL; -t is optional: omitted uses the
-// default 300, an explicit value is range-checked (10-86400).
+// runSandboxTimeout sets the sandbox TTL in seconds; an explicit -t is range-checked.
 func runSandboxTimeout(cmd *cobra.Command, args []string) error {
 	if err := helpers.ValidateSandboxID(args[0]); err != nil {
 		return err
@@ -564,7 +525,7 @@ func runSandboxTimeout(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if err := c.SetSandboxTimeout(cmd.Context(), args[0], manager.TimeoutOption{
-		Timeout: manager.PInt32(sandboxTimeoutValue),
+		Timeout: new(sandboxTimeoutValue),
 	}); err != nil {
 		return err
 	}
@@ -572,20 +533,18 @@ func runSandboxTimeout(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// sandboxRefreshCmd's flag bound variables.
 var sandboxRefreshDuration int32
 
-// sandboxRefreshCmd implements `devbox sandbox refresh <sandboxID>`, corresponding to POST /sandboxes/{id}/refreshes.
+// POST /sandboxes/{id}/refreshes.
 var sandboxRefreshCmd = &cobra.Command{
-	Use:     "refresh|rf <sandboxID>",
-	Aliases: []string{"refresh", "rf"},
+	Use:     "refresh <sandboxID>",
+	Aliases: []string{"rf"},
 	Short:   i18n.T(i18n.Msg.Sandbox.RefreshShort),
 	Args:    cobra.ExactArgs(1),
 	RunE:    runError(runSandboxRefresh),
 }
 
-// runSandboxRefresh extends the sandbox TTL; -d is optional: omitted uses the
-// default 300, an explicit value is range-checked (10-86400).
+// runSandboxRefresh extends the sandbox TTL; an explicit -d is range-checked.
 func runSandboxRefresh(cmd *cobra.Command, args []string) error {
 	if err := helpers.ValidateSandboxID(args[0]); err != nil {
 		return err
@@ -608,7 +567,6 @@ func runSandboxRefresh(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// sandboxExecCmd's flag bound variables.
 var (
 	sandboxExecBackground bool
 	sandboxExecCwd        string
@@ -616,22 +574,19 @@ var (
 	sandboxExecUser       string
 )
 
-// sandboxExecCmd implements `devbox sbx exec <sandboxID> <command...>`.
-// Aligned with e2b: everything after the sandbox ID is passed through to the remote command,
-// so devbox options must come before the sandbox ID; the command runs via /bin/bash -l -c inside the sandbox
-// and a non-zero exit code is returned as the local exit code.
+// Everything after the sandbox ID passes through to the remote command (e2b parity), so
+// devbox flags must precede it. Runs via /bin/bash -l -c and returns the remote exit code.
 var sandboxExecCmd = &cobra.Command{
-	Use:     "exec|ex <sandboxID> <command...>",
-	Aliases: []string{"exec", "ex"},
+	Use:     "exec <sandboxID> <command...>",
+	Aliases: []string{"ex"},
 	Short:   i18n.T(i18n.Msg.Sandbox.ExecShort),
 	Long:    i18n.T(i18n.Msg.Sandbox.ExecLong),
 	Args:    cobra.MinimumNArgs(2),
 	RunE:    runError(runSandboxExec),
 }
 
-// connectForExec obtains the connection credentials for exec (a paused sandbox
-// is resumed automatically; no sandbox TTL is set) and builds the process
-// client for the given sandbox user.
+// connectForExec connects to the sandbox (resuming it if paused, without a TTL) and builds
+// the process client for the given user.
 func connectForExec(
 	ctx context.Context, c *client.Client, sandboxID string, user string,
 ) (*client.ProcessClient, error) {
@@ -653,8 +608,6 @@ func connectForExec(
 	}, nil)
 }
 
-// runSandboxExec runs a remote command inside the sandbox via
-// /bin/bash -l -c and returns the remote exit code as the local exit code.
 func runSandboxExec(cmd *cobra.Command, args []string) error {
 	if err := helpers.ValidateSandboxID(args[0]); err != nil {
 		return err
@@ -699,10 +652,7 @@ func runSandboxExec(cmd *cobra.Command, args []string) error {
 	return helpers.ExecForeground(cmd.Context(), pc, stream, execOpts)
 }
 
-// addSessionFlags registers the per-session flags shared by the commands that
-// open a terminal or run a command: working directory, environment variables
-// and the sandbox user. The env usage text differs per command (session,
-// terminal or command environment).
+// addSessionFlags registers the shared -c/-e/-u flags; envUsage differs per command.
 func addSessionFlags(flags *pflag.FlagSet, cwd *string, env *[]string, envUsage i18n.Message, user *string) {
 	flags.StringVarP(cwd, "cwd", "c", "", i18n.T(i18n.Msg.Sandbox.FlagCwd))
 	flags.StringArrayVarP(env, "env", "e", nil, i18n.T(envUsage))
@@ -729,7 +679,6 @@ func init() {
 	)
 }
 
-// registerSandboxCreateFlags registers the `sandbox create` flag set.
 func registerSandboxCreateFlags() {
 	sandboxCreateCmd.Flags().Int32VarP(&sandboxCreateTimeout, "timeout", "t", defaultSandboxTimeout,
 		i18n.T(i18n.Msg.Sandbox.FlagTimeout))
@@ -749,7 +698,6 @@ func registerSandboxCreateFlags() {
 		i18n.Msg.Sandbox.FlagEnvSession, &sandboxCreateUser)
 }
 
-// registerSandboxListFlags registers the `sandbox list` flag set.
 func registerSandboxListFlags() {
 	sandboxListCmd.Flags().StringVarP(&sandboxListMetadata, "metadata", "m", "",
 		i18n.T(i18n.Msg.Sandbox.FlagMetadataFilter))
@@ -767,7 +715,6 @@ func registerSandboxListFlags() {
 		i18n.T(i18n.Msg.Sandbox.FlagFormat))
 }
 
-// registerSandboxKillFlags registers the `sandbox kill` flag set.
 func registerSandboxKillFlags() {
 	sandboxKillCmd.Flags().BoolVarP(&sandboxKillAll, "all", "a", false,
 		i18n.T(i18n.Msg.Sandbox.FlagKillAll))
@@ -777,8 +724,6 @@ func registerSandboxKillFlags() {
 		i18n.T(i18n.Msg.Sandbox.FlagKillMetadata))
 }
 
-// registerSandboxSessionFlags registers the flag sets of the remaining sandbox
-// lifecycle and session commands.
 func registerSandboxSessionFlags() {
 	sandboxResumeCmd.Flags().Int32VarP(&sandboxResumeTimeout, "timeout", "t", 0,
 		i18n.T(i18n.Msg.Sandbox.FlagTimeoutKeep))
@@ -797,11 +742,9 @@ func registerSandboxSessionFlags() {
 		i18n.T(i18n.Msg.Sandbox.FlagDuration))
 }
 
-// registerSandboxExecFlags registers the `sbx exec` flag set.
 func registerSandboxExecFlags() {
 	sandboxExecCmd.Flags().BoolVarP(&sandboxExecBackground, "background", "b", false,
 		i18n.T(i18n.Msg.Sandbox.FlagBackground))
 	addSessionFlags(sandboxExecCmd.Flags(), &sandboxExecCwd, &sandboxExecEnv, i18n.Msg.Sandbox.FlagEnv, &sandboxExecUser)
-	// Everything after the sandbox ID is passed through to the remote command.
 	sandboxExecCmd.Flags().SetInterspersed(false)
 }

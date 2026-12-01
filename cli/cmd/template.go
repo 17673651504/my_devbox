@@ -14,22 +14,18 @@ import (
 	"github.com/huaweicloud/devspace-devbox/cli/internal/output"
 )
 
-// templateCmd implements `devbox template`.
 var templateCmd = &cobra.Command{
-	// The "template|tpl" in Use is only for help display; matching relies on Aliases.
-	Use:     "template|tpl",
-	Aliases: []string{"template", "tpl"},
+	Use:     "template",
+	Aliases: []string{"tpl"},
 	Short:   i18n.T(i18n.Msg.Template.TemplateShort),
 }
 
-// templateListCmd implements `devbox template list`, corresponding to GET /templates.
 var templateListFormat string
 
-// templateListCmd implements `devbox template list`, corresponding to GET /templates.
+// GET /templates.
 var templateListCmd = &cobra.Command{
-	// The "list|ls" in Use is only for help display; matching relies on Aliases.
-	Use:     "list|ls",
-	Aliases: []string{"list", "ls"},
+	Use:     "list",
+	Aliases: []string{"ls"},
 	Short:   i18n.T(i18n.Msg.Template.ListShort),
 	Args:    cobra.NoArgs,
 	RunE: runError(func(cmd *cobra.Command, args []string) error {

@@ -7,7 +7,7 @@ package client
 import (
 	"context"
 
-	"github.com/huaweicloud/devspace-devbox/cli/internal/api/rest/manager"
+	"github.com/huaweicloud/devspace-devbox/cli/api/rest/manager"
 )
 
 // ListTemplates returns the latest usable build of each public template.

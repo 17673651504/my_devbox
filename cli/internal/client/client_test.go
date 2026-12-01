@@ -16,9 +16,6 @@ import (
 	"github.com/huaweicloud/devspace-devbox/cli/internal/i18n"
 )
 
-// TestAPIErrorIsUnauthorized verifies that a 401 APIError matches the
-// ErrUnauthorized sentinel via errors.Is, so all unauthorized failures are
-// recognized uniformly no matter which code path produced them.
 func TestAPIErrorIsUnauthorized(t *testing.T) {
 	err := &APIError{StatusCode: http.StatusUnauthorized, Message: "bad key"}
 	if !errors.Is(err, ErrUnauthorized) {
@@ -30,20 +27,16 @@ func TestAPIErrorIsUnauthorized(t *testing.T) {
 		t.Fatal("non-401 APIError must not match ErrUnauthorized")
 	}
 
-	if !IsSentinelWrapped(ErrUnauthorized) {
+	if !matchesUnauthorized(ErrUnauthorized) {
 		t.Fatal("ErrUnauthorized itself must match")
 	}
 }
 
-// IsSentinelWrapped reports whether the sentinel matches itself (sanity check
-// for errors.Is semantics).
-func IsSentinelWrapped(err error) bool {
+func matchesUnauthorized(err error) bool {
 	return errors.Is(err, ErrUnauthorized)
 }
 
-// TestUserAgentInjected verifies that the version set via UserAgent is sent
-// as "devbox-cli/<version>" in the User-Agent header of the Manager API
-// client, while the key check request stays header-free.
+// TestUserAgentInjected covers the Manager User-Agent and the header-free key check.
 func TestUserAgentInjected(t *testing.T) {
 	UserAgent = "devbox-cli/0.1.0-release"
 
@@ -79,10 +72,7 @@ func TestUserAgentInjected(t *testing.T) {
 	}
 }
 
-// TestCheckStatusUpgradeRequired verifies that a 426 response maps to
-// UpgradeRequiredError, carrying the server message when present and falling
-// back to the localized hint otherwise, both followed by the one-click
-// upgrade commands.
+// TestCheckStatusUpgradeRequired covers the 426 mapping: server message and localized hint.
 func TestCheckStatusUpgradeRequired(t *testing.T) {
 	resp := &http.Response{StatusCode: http.StatusUpgradeRequired}
 

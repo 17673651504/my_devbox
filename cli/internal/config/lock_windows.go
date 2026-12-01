@@ -12,8 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// lockFile acquires an exclusive byte-range lock on f, blocking until it is
-// available. The lock is released when the process exits or unlockFile runs.
+// lockFile takes an exclusive byte-range lock on f, blocking until it is available.
 func lockFile(f *os.File) error {
 	ol := new(windows.Overlapped)
 	return windows.LockFileEx(
@@ -23,7 +22,6 @@ func lockFile(f *os.File) error {
 	)
 }
 
-// unlockFile releases the lock acquired by lockFile.
 func unlockFile(f *os.File) error {
 	ol := new(windows.Overlapped)
 	return windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, ol)

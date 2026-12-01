@@ -13,8 +13,7 @@ import (
 // placeholderRe matches a fmt-style verb: flags, width/precision, verb letter.
 var placeholderRe = regexp.MustCompile(`%[-+ #0]*[\d.]*[a-zA-Z]`)
 
-// placeholders reduces a format string to the ordered list of verb letters,
-// so width/flag differences (eg. %s vs %-10s) don't false-positive.
+// placeholders reduces a format string to its ordered verb letters, ignoring width and flags.
 func placeholders(s string) []string {
 	matches := placeholderRe.FindAllString(s, -1)
 	verbs := make([]string, 0, len(matches))
@@ -24,10 +23,7 @@ func placeholders(s string) []string {
 	return verbs
 }
 
-// TestMessagePlaceholderParity walks the whole message tree and asserts that
-// the Chinese and English variants of every message use the same fmt verbs
-// in the same order: a mismatch would panic (or scramble output) at runtime
-// for exactly one of the two languages.
+// TestMessagePlaceholderParity asserts zh and en variants use the same fmt verbs in the same order.
 func TestMessagePlaceholderParity(t *testing.T) {
 	walkMessageFields(reflect.ValueOf(Msg), "Msg", t)
 }
@@ -36,7 +32,7 @@ func walkMessageFields(value reflect.Value, path string, t *testing.T) {
 	if value.Kind() != reflect.Struct {
 		t.Fatalf("%s: expected struct, got %s", path, value.Kind())
 	}
-	if value.Type() == reflect.TypeOf(Message{}) {
+	if value.Type() == reflect.TypeFor[Message]() {
 		zh := placeholders(value.FieldByName("ZH").String())
 		en := placeholders(value.FieldByName("EN").String())
 		if !reflect.DeepEqual(zh, en) {

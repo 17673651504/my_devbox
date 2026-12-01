@@ -16,16 +16,14 @@ import (
 	"github.com/huaweicloud/devspace-devbox/cli/internal/i18n"
 )
 
-// authStatusVerifyTimeout bounds the API-key verification in `devbox auth status`.
 const authStatusVerifyTimeout = 15 * time.Second
 
-// authCmd implements `devbox auth`.
 var authCmd = &cobra.Command{
 	Use:   "auth",
 	Short: i18n.T(i18n.Msg.Auth.AuthShort),
 }
 
-// loginCmd implements `devbox auth login`.
+// loginCmd resolves credentials in order: --api-key, stored credentials, then browser login.
 var loginCmd = &cobra.Command{
 	Use:   "login",
 	Short: i18n.T(i18n.Msg.Auth.LoginShort),
@@ -34,7 +32,6 @@ var loginCmd = &cobra.Command{
 	RunE: runError(func(cmd *cobra.Command, args []string) error {
 		apiKey, _ := cmd.Flags().GetString("api-key")
 
-		// 1. explicit --api-key: verified and stored.
 		if apiKey != "" {
 			if err := auth.VerifyAPIKey(cmd.Context(), config.DefaultServer, apiKey); err != nil {
 				return auth.LoginVerifyError(i18n.T(i18n.Msg.Auth.LoginFailed), err)
@@ -46,7 +43,6 @@ var loginCmd = &cobra.Command{
 			return nil
 		}
 
-		// 2. reuse existing credentials (env var > keyring/config file), verify first.
 		if cred := auth.ReadValidAPIKey(); cred != nil && cred.APIKey != "" {
 			if err := auth.VerifyAPIKey(cmd.Context(), config.DefaultServer, cred.APIKey); err != nil {
 				return auth.LoginVerifyError(i18n.T(i18n.Msg.Auth.LoginVerifyFailed), err)
@@ -55,12 +51,11 @@ var loginCmd = &cobra.Command{
 			return nil
 		}
 
-		// 3. browser login (both the login page and the check address come from build-time config).
+		// Browser login; the login page and check address come from build-time config.
 		return auth.BrowserLogin(cmd.Context())
 	}),
 }
 
-// logoutCmd implements `devbox auth logout`.
 var logoutCmd = &cobra.Command{
 	Use:   "logout",
 	Short: i18n.T(i18n.Msg.Auth.LogoutShort),
@@ -74,14 +69,12 @@ var logoutCmd = &cobra.Command{
 	}),
 }
 
-// statusCmd implements `devbox auth status`.
 var statusCmd = &cobra.Command{
 	Use:   "status",
 	Short: i18n.T(i18n.Msg.Auth.StatusShort),
 	Args:  cobra.NoArgs,
 	RunE: runError(func(cmd *cobra.Command, args []string) error {
-		// Normal status answers (LoggedIn/user name) go to stdout; failure hints
-		// and diagnostics go to stderr so redirects and scripts get clean stdout.
+		// Answers go to stdout; failure hints go to stderr, keeping stdout clean for scripts.
 		cred, err := auth.LoadCredential()
 		if err != nil {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), i18n.T(i18n.Msg.Auth.NotLoggedIn))

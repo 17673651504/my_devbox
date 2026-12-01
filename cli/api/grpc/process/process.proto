@@ -8,7 +8,7 @@ syntax = "proto3";
 
 package process;
 
-option go_package = "github.com/huaweicloud/devspace-devbox/cli/internal/api/grpc/process;process";
+option go_package = "github.com/huaweicloud/devspace-devbox/cli/api/grpc/process;process";
 
 service Process {
     rpc List(ListRequest) returns (ListResponse);

@@ -9,40 +9,37 @@ package auth
 import (
 	"os"
 	"strings"
-	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
-var (
-	kernel32                     = syscall.NewLazyDLL("kernel32.dll")
-	procGetUserDefaultUILanguage = kernel32.NewProc("GetUserDefaultUILanguage")
-)
-
-// systemLang resolves the login page language: env vars first, then the
-// Windows default UI language.
-func systemLang() string {
-	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		if val := os.Getenv(key); val != "" {
-			lower := strings.ToLower(val)
-			if strings.HasPrefix(lower, "zh") {
-				return "zh-cn"
-			}
-			if strings.HasPrefix(lower, "en") {
-				return "en-us"
-			}
-		}
-	}
-	r, _, callErr := procGetUserDefaultUILanguage.Call()
-	if callErr != nil {
+// langFromLocale maps a locale such as "zh_CN.UTF-8" or "zh-CN" to a login page
+// language, or "" when the locale is not supported.
+func langFromLocale(locale string) string {
+	locale = strings.ToLower(locale)
+	switch {
+	case strings.HasPrefix(locale, "zh"):
+		return "zh-cn"
+	case strings.HasPrefix(locale, "en"):
 		return "en-us"
 	}
-	langID := uint16(r)
-	// LANGID layout: the low 9 bits hold the primary language id; 0x04 is
-	// Chinese. Mask with 0x3FF to ignore the sublanguage (simplified/
-	// traditional) and match any Chinese UI language.
-	const langIDPrimaryMask = 0x3FF
-	const langIDChinese = 0x04
-	if langID&langIDPrimaryMask == langIDChinese {
-		return "zh-cn"
+	return ""
+}
+
+// systemLang resolves the login page language: LC_ALL/LC_MESSAGES/LANG first, then
+// the Windows UI language.
+func systemLang() string {
+	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		if lang := langFromLocale(os.Getenv(key)); lang != "" {
+			return lang
+		}
+	}
+	langs, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
+	if err != nil || len(langs) == 0 {
+		return "en-us"
+	}
+	if lang := langFromLocale(langs[0]); lang != "" {
+		return lang
 	}
 	return "en-us"
 }

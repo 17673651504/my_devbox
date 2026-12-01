@@ -16,22 +16,17 @@ import (
 	"github.com/huaweicloud/devspace-devbox/cli/internal/i18n"
 )
 
-// keyringUser is the account slot used inside the OS keyring.
-const keyringUser = "default"
+const keyringAccount = "default"
 
-// StoreCredential persists the API key. The OS keyring is preferred; when it
-// is unavailable the key is stored in the devbox config file as a fallback.
-// An optional userInfo is always stored in the config file.
+// StoreCredential prefers the OS keyring and falls back to the plain-text config file.
 func StoreCredential(cred *Credential, userInfo *UserInfo) error {
 	if cred == nil || cred.APIKey == "" {
 		return fmt.Errorf("%s", i18n.T(i18n.Msg.Client.NothingToStore))
 	}
 
 	blob := base64.StdEncoding.EncodeToString([]byte(cred.APIKey))
-	if err := keyring.Set(CredentialName, keyringUser, blob); err != nil {
-		// Keyring unavailable: fall back to the config file. The key then
-		// sits there in plain text, so the user must know (docs describe
-		// this fallback as well).
+	if err := keyring.Set(CredentialName, keyringAccount, blob); err != nil {
+		// Keyring unavailable: fall back to the config file in plain text, so warn the user.
 		path, pathErr := config.Path()
 		display := path
 		if pathErr != nil {
@@ -53,10 +48,9 @@ func StoreCredential(cred *Credential, userInfo *UserInfo) error {
 	return nil
 }
 
-// LoadCredential reads the stored API key, preferring the keyring over the
-// config file. It returns an error when no credential exists.
+// LoadCredential returns the stored API key, keyring first; an error when none exists.
 func LoadCredential() (*Credential, error) {
-	if blob, err := keyring.Get(CredentialName, keyringUser); err == nil && blob != "" {
+	if blob, err := keyring.Get(CredentialName, keyringAccount); err == nil && blob != "" {
 		if data, err := base64.StdEncoding.DecodeString(blob); err == nil {
 			return &Credential{APIKey: string(data)}, nil
 		}
@@ -71,7 +65,6 @@ func LoadCredential() (*Credential, error) {
 	return nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Client.NoCredential))
 }
 
-// LoadUserInfo reads the optional account metadata from the config file.
 func LoadUserInfo() (*UserInfo, error) {
 	cfg, err := config.LoadAll()
 	if err != nil {
@@ -80,12 +73,9 @@ func LoadUserInfo() (*UserInfo, error) {
 	return UserInfoFromMap(cfg), nil
 }
 
-// DeleteCredential removes the API key from both the keyring and the config
-// file. A missing keyring entry is not an error; every other failure is
-// surfaced so `auth logout` only reports success (and stops claiming a
-// logged-in state) when nothing was left behind.
+// DeleteCredential removes the key from keyring and config; other failures surface.
 func DeleteCredential() error {
-	if err := keyring.Delete(CredentialName, keyringUser); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+	if err := keyring.Delete(CredentialName, keyringAccount); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return err
 	}
 	if err := config.Unset(config.KeyAPIKey); err != nil {
@@ -94,7 +84,6 @@ func DeleteCredential() error {
 	return config.Unset(config.KeyUserInfo)
 }
 
-// userInfoToMap renders userInfo for JSON persistence.
 func userInfoToMap(ui *UserInfo) map[string]any {
 	return map[string]any{
 		"user_name": ui.UserName,
@@ -102,7 +91,6 @@ func userInfoToMap(ui *UserInfo) map[string]any {
 	}
 }
 
-// UserInfoFromMap parses the persisted account metadata.
 func UserInfoFromMap(m map[string]any) *UserInfo {
 	if m == nil {
 		return nil

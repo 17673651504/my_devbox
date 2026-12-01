@@ -16,14 +16,12 @@ type Messages struct {
 	Output   OutputMessages
 }
 
-// CommonMessages holds messages shared by all commands.
 type CommonMessages struct {
 	RootShort   Message
 	RootLong    Message
 	FlagVerbose Message
 }
 
-// AuthMessages holds messages of the auth command family (login, logout, status).
 type AuthMessages struct {
 	AuthShort          Message
 	LoginShort         Message
@@ -51,14 +49,8 @@ type AuthMessages struct {
 	MissingAPIKey      Message
 	LoginTimeout       Message
 	CallbackBizError   Message
-	CallbackForbidden  Message
-	CallbackNoMethod   Message
-	CallbackBadBody    Message
-	CallbackLoginFail  Message
-	CallbackMissingKey Message
 }
 
-// SandboxMessages holds messages of the sandbox command family.
 type SandboxMessages struct {
 	SandboxShort        Message
 	CreateShort         Message
@@ -130,14 +122,11 @@ type SandboxMessages struct {
 	FlagBackground      Message
 	FlagUser            Message
 
-	// Session-interruption arbitration: friendly notices shown when the
-	// streaming connection drops because the sandbox was destroyed or paused.
+	// The streaming connection dropped because the sandbox was destroyed or paused.
 	SessionEndedSandboxGone   Message
 	SessionEndedSandboxPaused Message
 
-	// Exec-result arbitration: the remote command's exit code could not be
-	// observed (mid-flight sandbox loss or a stream that ended without an
-	// end event); the CLI exits with the dedicated unknown-result code.
+	// Remote exit code unobservable (sandbox lost or no end event); the CLI exits unknown.
 	ExecResultUnknown Message
 	ExecNoEndEvent    Message
 
@@ -146,14 +135,12 @@ type SandboxMessages struct {
 	TunnelValidityInsufficient Message
 }
 
-// TemplateMessages holds messages of the template command family.
 type TemplateMessages struct {
 	TemplateShort Message
 	ListShort     Message
 	ListEmpty     Message
 }
 
-// ClientMessages holds messages of the Manager API client layer.
 type ClientMessages struct {
 	Unauthorized           Message
 	UpgradeRequired        Message
@@ -176,12 +163,10 @@ type ClientMessages struct {
 	NoCredential           Message
 }
 
-// ParseMessages holds messages of the key=value argument parsing helpers.
 type ParseMessages struct {
 	ExpectedKeyValue Message
 }
 
-// ConfigMessages holds messages of the config file layer.
 type ConfigMessages struct {
 	ReadConfigFileFailed  Message
 	ResolveHomeFailed     Message
@@ -191,7 +176,6 @@ type ConfigMessages struct {
 	WriteConfigFileFailed Message
 }
 
-// OutputMessages holds messages of the output formatting layer.
 type OutputMessages struct {
 	UnknownFormat     Message
 	EncodeFailed      Message

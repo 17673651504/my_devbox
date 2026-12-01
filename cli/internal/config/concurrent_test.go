@@ -11,9 +11,7 @@ import (
 	"testing"
 )
 
-// TestSetConcurrentWriters verifies the cross-process config lock: parallel
-// read-modify-write cycles must all land (no lost updates) and the file must
-// stay valid JSON. It redirects the config directory to a temp dir first.
+// TestSetConcurrentWriters verifies parallel read-modify-write cycles all land in valid JSON.
 func TestSetConcurrentWriters(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -22,13 +20,13 @@ func TestSetConcurrentWriters(t *testing.T) {
 	const writers = 20
 	var wg sync.WaitGroup
 	errs := make(chan error, writers)
-	for i := 0; i < writers; i++ {
+	for i := range writers {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
 			key := fmt.Sprintf("writer_%02d", n)
 			if err := Set(key, fmt.Sprintf("value-%d", n)); err != nil {
-				errs <- fmt.Errorf("Set %s: %w", key, err)
+				errs <- fmt.Errorf("set %s: %w", key, err)
 			}
 		}(i)
 	}
@@ -42,7 +40,7 @@ func TestSetConcurrentWriters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadAll: %v", err)
 	}
-	for i := 0; i < writers; i++ {
+	for i := range writers {
 		key := fmt.Sprintf("writer_%02d", i)
 		want := fmt.Sprintf("value-%d", i)
 		if got := Key(values, key); got != want {

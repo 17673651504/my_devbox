@@ -2,12 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-// Package auth implements credential storage, validation and browser-based
-// login for the devbox CLI.
-//
-// the API key is kept in the OS keyring
-// (github.com/zalando/go-keyring) and falls back to the devbox config file
-// (~/.devbox/config.json) when the keyring is unavailable.
+// Package auth stores credentials (keyring first, config fallback), validates them and logs in.
 package auth
 
 import (
@@ -34,12 +29,10 @@ const (
 	// CredentialName is the keyring service name and the error sentinel scope.
 	CredentialName = "DEVBOX"
 
-	// LoginTimeout bounds how long [*LoginSession.Wait] blocks for the browser
-	// callback.
+	// LoginTimeout bounds how long [*LoginSession.Wait] blocks for the browser callback.
 	LoginTimeout = 5 * time.Minute
 
-	// maxCallbackBody bounds the callback request body size (8 KiB is
-	// generous for a JSON payload of apiKey/userName/userId).
+	// maxCallbackBody bounds the callback body; generous for the apiKey/userName/userId payload.
 	maxCallbackBody = 8192
 )
 
@@ -54,19 +47,13 @@ type UserInfo struct {
 	UserID   string `json:"user_id" yaml:"user_id"`
 }
 
-// LoginSession runs a local callback server and hands the API key back after
-// the login page redirects the browser to it.
-//
-//	open the login page → login page POSTs the key to 127.0.0.1:<port> →
-//
-// the CLI stores it.
+// LoginSession runs a local callback server that receives the API key posted by the login page.
 type LoginSession struct {
-	// URL is the full login page address (with the local callback port).
+	// URL is the login page address, including the local callback port.
 	URL string
 	// BrowserOpened is false when no default browser could be launched.
 	BrowserOpened bool
-	// origin is the login page origin allowed to POST to the callback.
-	origin string
+	allowedOrigin string
 
 	srv      *http.Server
 	listener net.Listener
@@ -74,8 +61,7 @@ type LoginSession struct {
 	errCh    chan error
 }
 
-// callbackBody is the JSON payload the login page posts back. The key may be
-// delivered either at the top level or nested under `result` .
+// callbackBody is the login page's callback payload; the key is top-level or nested under result.
 type callbackBody struct {
 	ErrorCode string `json:"error_code"`
 	ErrorMsg  string `json:"error_msg"`
@@ -95,23 +81,20 @@ var (
 )
 
 const (
-	// loginOriginParam tells the devstation login page which product is
-	// logging in.
+	// loginOriginParam selects the DevBox product on the shared login page.
 	loginOriginParam = "devbox"
 
-	// loginPagePath is the devstation portal's login redirect route; the
-	// portal distinguishes products via the origin parameter.
+	// loginPagePath is the devstation portal's shared login redirect route.
 	loginPagePath = "/space/devbridge/redirect"
 
-	// loginSuccessCode is the success error_code the login page reports in
-	// the callback body.
+	// loginSuccessCode is the success error_code reported in the callback body.
 	loginSuccessCode = "0000"
 )
 
-// StartLogin begins browser login against the given login page base URL. It
-// binds a local callback server, opens the default browser when available and
-// returns the session. Call Close to release the listener, Wait to block for
-// the API key.
+// openBrowser launches the login page; a variable so tests can stub it (never open a real page).
+var openBrowser = browser.OpenURL
+
+// StartLogin opens the login page and binds a local callback server; use Close and Wait.
 func StartLogin(loginBase string) (*LoginSession, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -125,7 +108,7 @@ func StartLogin(loginBase string) (*LoginSession, error) {
 	s := &LoginSession{
 		URL:           loginPageURL(loginBase, port),
 		BrowserOpened: true,
-		origin:        strings.TrimRight(loginBase, "/"),
+		allowedOrigin: strings.TrimRight(loginBase, "/"),
 		listener:      listener,
 		resultCh:      make(chan callbackBody, 1),
 		errCh:         make(chan error, 1),
@@ -142,15 +125,13 @@ func StartLogin(loginBase string) (*LoginSession, error) {
 		}
 	}()
 
-	if err := browser.OpenURL(s.URL); err != nil {
+	if err := openBrowser(s.URL); err != nil {
 		s.BrowserOpened = false
 	}
 	return s, nil
 }
 
-// Wait blocks until the login page delivers the callback payload (API key and
-// account metadata), an error occurs or ctx is done (recommend
-// auth.LoginTimeout).
+// Wait blocks until the API key arrives, an error occurs, or ctx is done (use LoginTimeout).
 func (s *LoginSession) Wait(ctx context.Context) (Credential, *UserInfo, error) {
 	select {
 	case cb := <-s.resultCh:
@@ -167,50 +148,45 @@ func (s *LoginSession) Wait(ctx context.Context) (Credential, *UserInfo, error) 
 	}
 }
 
-// Close shuts down the callback server and frees the port.
 func (s *LoginSession) Close() {
 	if s.srv != nil {
 		_ = s.srv.Close()
 	}
 }
 
-// rejectCallback answers a failed callback with HTTP 400 and the localized
-// message, then reports the cause to the session error channel.
+// rejectCallback answers HTTP 400 with message and reports cause on errCh.
 func (s *LoginSession) rejectCallback(w http.ResponseWriter, message string, cause error) {
 	w.WriteHeader(http.StatusBadRequest)
 	_, _ = w.Write([]byte(message))
 	s.errCh <- cause
 }
 
-// resolveAPIKey returns the callback API key, lifting the nested `result`
-// payload (key and account metadata) to the top level when present.
+// resolveAPIKey returns the callback key, lifting the nested result payload when present.
 func resolveAPIKey(cb *callbackBody) string {
 	key := cb.APIKey
 	if key == "" && cb.Result != nil {
 		key = cb.Result.APIKey
-		// The user info may be nested under result; lift it to the top level for the reply.
 		cb.UserName = cb.Result.UserName
 		cb.UserID = cb.Result.UserID
 	}
 	return key
 }
 
+// handleCallback receives the login page's callback; its response bodies are read
+// in the browser, so they stay fixed text and are not translated.
 func (s *LoginSession) handleCallback(w http.ResponseWriter, r *http.Request) {
-	// Fail closed: only the login page origin may drive this callback. A
-	// browser always attaches Origin on a cross-origin POST, so a missing or
-	// mismatched header means the request does not come from the login page
-	// (eg. a web page trying to plant its own API key).
-	if reqOrigin := r.Header.Get("Origin"); reqOrigin != s.origin {
+	// Fail closed: only the login page origin may drive the callback, or a planted key gets in.
+	if reqOrigin := r.Header.Get("Origin"); reqOrigin != s.allowedOrigin {
 		slog.Warn("login callback rejected: origin mismatch",
 			"remote", r.RemoteAddr,
 			"origin", reqOrigin,
 		)
 		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(i18n.T(i18n.Msg.Auth.CallbackForbidden)))
+		_, _ = w.Write([]byte("forbidden"))
 		return
 	}
 
-	w.Header().Set("Access-Control-Allow-Origin", s.origin)
+	w.Header().Set("Access-Control-Allow-Origin", s.allowedOrigin)
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 
@@ -219,26 +195,25 @@ func (s *LoginSession) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, i18n.T(i18n.Msg.Auth.CallbackNoMethod), http.StatusMethodNotAllowed)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 
 	var cb callbackBody
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCallbackBody))
 	if err != nil || json.Unmarshal(data, &cb) != nil {
-		s.rejectCallback(w, i18n.T(i18n.Msg.Auth.CallbackBadBody), errMissingAPIKey)
+		s.rejectCallback(w, "bad request", errMissingAPIKey)
 		return
 	}
 
-	// Callback data log: prints the full body (apiKey masked); the clear text is never output.
+	// Log the full body with apiKey masked; the clear text is never output.
 	slog.Debug("login callback: body received",
 		"remote", r.RemoteAddr,
 		"body", maskBodyKeys(data),
 	)
-	// When the login page reports a business error code (eg. the API key limit is
-	// exceeded), direct the user to the API key management page.
+	// A business error code (eg. key limit exceeded) must point the user at the API key page.
 	if cb.ErrorCode != "" && cb.ErrorCode != loginSuccessCode {
-		s.rejectCallback(w, i18n.T(i18n.Msg.Auth.CallbackLoginFail),
+		s.rejectCallback(w, "login failed",
 			fmt.Errorf(i18n.T(i18n.Msg.Auth.CallbackBizError),
 				cb.ErrorCode, cb.ErrorMsg, apikeyPageURL()))
 		return
@@ -246,7 +221,7 @@ func (s *LoginSession) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 	key := resolveAPIKey(&cb)
 	if key == "" {
-		s.rejectCallback(w, i18n.T(i18n.Msg.Auth.CallbackMissingKey), errMissingAPIKey)
+		s.rejectCallback(w, "missing api key", errMissingAPIKey)
 		return
 	}
 
@@ -257,8 +232,7 @@ func (s *LoginSession) handleCallback(w http.ResponseWriter, r *http.Request) {
 	s.resultCh <- cb
 }
 
-// maskBodyKeys renders the callback body as JSON with every apiKey field
-// masked, so the full browser payload is visible without leaking the key.
+// maskBodyKeys renders the callback body as JSON with every apiKey field masked.
 func maskBodyKeys(data []byte) string {
 	var m map[string]any
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -272,7 +246,6 @@ func maskBodyKeys(data []byte) string {
 	return string(out)
 }
 
-// maskJSONKeys masks apiKey values in a decoded JSON object, recursively.
 func maskJSONKeys(m map[string]any) {
 	if m == nil {
 		return
@@ -290,9 +263,7 @@ func maskJSONKeys(m map[string]any) {
 	}
 }
 
-// loginPageURL builds the devstation login page URL with the local callback
-// port: {base}/space/devbridge/redirect with origin/language/callback
-// parameters (the portal's shared login route; origin=devbox selects DevBox).
+// loginPageURL builds the login page URL with origin/language/callback params.
 func loginPageURL(loginBase string, port int) string {
 	params := url.Values{}
 	params.Set("origin", loginOriginParam)
@@ -301,20 +272,15 @@ func loginPageURL(loginBase string, port int) string {
 	return strings.TrimRight(loginBase, "/") + loginPagePath + "?" + params.Encode()
 }
 
-// apikeyPageURL builds the API key management page URL on the login portal
-// ({LoginURL}/space/devbox/apikey), shown in login error hints.
+// apikeyPageURL builds the API key management page URL shown in login hints.
 func apikeyPageURL() string {
 	return strings.TrimRight(config.LoginURL, "/") + config.ApikeyPagePath
 }
 
-// BrowserLogin opens the login page, waits for the API key callback and stores
-// the credentials after verification. Both the login page and the check address
-// come from the build-time config (config.LoginURL / config.DefaultServer).
+// BrowserLogin opens the page, waits for the key, verifies it and stores the credential.
 func BrowserLogin(ctx context.Context) error {
 	loginBase := config.LoginURL
-	if loginBase == "" {
-		return fmt.Errorf("%s", i18n.T(i18n.Msg.Auth.LoginURLNotSet))
-	}
+
 	session, err := StartLogin(loginBase)
 	if err != nil {
 		return err
@@ -324,8 +290,7 @@ func BrowserLogin(ctx context.Context) error {
 	if session.BrowserOpened {
 		fmt.Println(i18n.T(i18n.Msg.Auth.BrowserOpened))
 	} else {
-		// Without a browser, fail immediately and direct the user to the API
-		// key management page.
+		// No browser: fail fast and point the user at the API key page.
 		return fmt.Errorf(i18n.T(i18n.Msg.Auth.NoBrowserHint), apikeyPageURL())
 	}
 
@@ -346,7 +311,7 @@ func BrowserLogin(ctx context.Context) error {
 	return nil
 }
 
-// LoginVerifyError wraps verification failures: 401 gets a unified message.
+// LoginVerifyError maps a 401 to the unified invalid-key message.
 func LoginVerifyError(prefix string, err error) error {
 	if IsUnauthorized(err) {
 		return fmt.Errorf("%s", i18n.T(i18n.Msg.Auth.LoginAPIKeyInvalid))

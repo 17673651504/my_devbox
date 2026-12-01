@@ -12,14 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/huaweicloud/devspace-devbox/cli/internal/api/rest/manager"
+	"github.com/huaweicloud/devspace-devbox/cli/api/rest/manager"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/client"
 )
 
-// TestTranslateSessionError verifies the arbitration of a failed session
-// stream: a destroyed/paused sandbox is translated into a friendly notice and
-// a clean end, while any other case keeps the original transport error
-// (mirrors e2b's health-check arbitration).
+// TestTranslateSessionError verifies a gone/paused sandbox becomes a notice; other errors stay.
 func TestTranslateSessionError(t *testing.T) {
 	transportErr := fmt.Errorf("internal: protocol error: promised 1633951847 bytes: unexpected EOF")
 	probe := func(sb *manager.Sandbox, err error) SandboxProbe {

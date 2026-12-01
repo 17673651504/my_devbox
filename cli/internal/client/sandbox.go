@@ -8,17 +8,15 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/huaweicloud/devspace-devbox/cli/internal/api/rest/manager"
+	"github.com/huaweicloud/devspace-devbox/cli/api/rest/manager"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/i18n"
 )
 
-// SandboxListResult carries the sandbox list with pagination meta.
 type SandboxListResult struct {
 	Sandboxes []manager.Sandbox
 	NextToken string
 }
 
-// ListSandboxes returns all sandboxes, optionally filtered/paginated.
 func (c *Client) ListSandboxes(ctx context.Context, params *manager.ListSandboxesParams) (*SandboxListResult, error) {
 	resp, err := c.manager.ListSandboxesWithResponse(ctx, params)
 	if err != nil {
@@ -36,7 +34,6 @@ func (c *Client) ListSandboxes(ctx context.Context, params *manager.ListSandboxe
 	}, nil
 }
 
-// CreateSandbox creates a sandbox from a template.
 func (c *Client) CreateSandbox(
 	ctx context.Context,
 	body manager.CreateSandboxJSONRequestBody,
@@ -54,7 +51,6 @@ func (c *Client) CreateSandbox(
 	return resp.JSON201, nil
 }
 
-// GetSandbox returns full details for a sandbox.
 func (c *Client) GetSandbox(ctx context.Context, sandboxID string) (*manager.Sandbox, error) {
 	resp, err := c.manager.GetSandboxWithResponse(ctx, sandboxID)
 	if err != nil {
@@ -69,7 +65,6 @@ func (c *Client) GetSandbox(ctx context.Context, sandboxID string) (*manager.San
 	return resp.JSON200, nil
 }
 
-// DeleteSandbox kills a sandbox.
 func (c *Client) DeleteSandbox(ctx context.Context, sandboxID string) error {
 	resp, err := c.manager.DeleteSandboxWithResponse(ctx, sandboxID)
 	if err != nil {
@@ -78,7 +73,6 @@ func (c *Client) DeleteSandbox(ctx context.Context, sandboxID string) error {
 	return checkStatus(resp.HTTPResponse, resp.Body)
 }
 
-// PauseSandbox pauses a running sandbox.
 func (c *Client) PauseSandbox(ctx context.Context, sandboxID string) error {
 	resp, err := c.manager.PauseSandboxWithResponse(ctx, sandboxID)
 	if err != nil {
@@ -87,7 +81,6 @@ func (c *Client) PauseSandbox(ctx context.Context, sandboxID string) error {
 	return checkStatus(resp.HTTPResponse, resp.Body)
 }
 
-// ResumeSandbox resumes a paused sandbox.
 func (c *Client) ResumeSandbox(
 	ctx context.Context,
 	sandboxID string,
@@ -128,7 +121,6 @@ func (c *Client) ConnectSandbox(
 	return resp.JSON201, nil
 }
 
-// SetSandboxTimeout sets the time-to-live of a sandbox.
 func (c *Client) SetSandboxTimeout(
 	ctx context.Context,
 	sandboxID string,
@@ -141,7 +133,6 @@ func (c *Client) SetSandboxTimeout(
 	return checkStatus(resp.HTTPResponse, resp.Body)
 }
 
-// RefreshSandbox extends the sandbox time-to-live.
 func (c *Client) RefreshSandbox(
 	ctx context.Context,
 	sandboxID string,

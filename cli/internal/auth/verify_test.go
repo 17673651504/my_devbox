@@ -11,8 +11,7 @@ import (
 	"testing"
 )
 
-// newVerifyServer mocks the API key check endpoint on the bridge domain.
-// Only requests carrying validKey succeed with 204; everything else gets 401.
+// newVerifyServer mocks the API key check endpoint: only validKey gets 204, else 401.
 func newVerifyServer(t *testing.T, validKey string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()

@@ -16,26 +16,19 @@ import (
 )
 
 const (
-	// DefaultCheckPath is the API key validation endpoint path on the bridge
-	// domain ({DefaultServer}/v1/api-keys/check).
+	// DefaultCheckPath is the key validation path on the bridge domain (/v1/api-keys/check).
 	DefaultCheckPath = "/v1/api-keys/check"
 )
 
-// verifyHTTPTimeout keeps key verification fast and independent of the main
-// API client's timeout.
+// verifyHTTPTimeout keeps key verification fast, independent of the API client.
 const verifyHTTPTimeout = 10 * time.Second
 
-// checkHTTPClient is used for key verification. It is intentionally separate
-// from the main API client so verification stays fast and independent.
 var checkHTTPClient = &http.Client{
 	Timeout:   verifyHTTPTimeout,
 	Transport: &loggingTransport{base: http.DefaultTransport},
 }
 
-// VerifyAPIKey validates apiKey against the api-keys check endpoint
-// ({server}/v1/api-keys/check). It returns nil when the key is valid (HTTP
-// 200/204), ErrUnauthorized when the key is rejected (HTTP 401), and a wrapped
-// error otherwise.
+// VerifyAPIKey checks apiKey at {server}/v1/api-keys/check: nil on 200/204, ErrUnauthorized on 401.
 func VerifyAPIKey(ctx context.Context, server, apiKey string) error {
 	if apiKey == "" {
 		return ErrUnauthorized

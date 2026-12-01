@@ -74,7 +74,7 @@ func TestEnvdLoggingTransportStreamsSuccessBodyUntouched(t *testing.T) {
 	defer slog.SetDefault(prev)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 无 Content-Length 的 chunked 响应，模拟 Connect 流式帧。
+		// Chunked response without Content-Length, simulating a Connect stream.
 		w.Header().Set("Content-Type", "application/connect+json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("frame-one"))

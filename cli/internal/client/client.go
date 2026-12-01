@@ -2,10 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-// Package client is a thin, hand-reviewed wrapper around the generated
-// client (internal/api). It centralizes authentication, error
-// decoding and pagination meta-headers so that the CLI layers stay focused on
-// command semantics rather than HTTP plumbing.
+// Package client wraps the generated client (api): auth, error decoding, pagination.
 package client
 
 import (
@@ -18,21 +15,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/huaweicloud/devspace-devbox/cli/internal/api/rest/manager"
+	"github.com/huaweicloud/devspace-devbox/cli/api/rest/manager"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/i18n"
 )
 
-// ErrUnauthorized is returned by [VerifyAPIKey] when the API key is rejected
-// by the server (HTTP 401).
+// ErrUnauthorized is returned by [VerifyAPIKey] when the API key is rejected (HTTP 401).
 var ErrUnauthorized = errors.New(i18n.T(i18n.Msg.Client.Unauthorized))
 
-// UserAgent is the User-Agent header value sent with every Manager API request.
+// UserAgent is sent with every Manager API request; cmd sets it to the CLI version.
 var UserAgent = "devbox-cli/dev"
 
 const (
-	// headerAPIKey is the auth header of the DevBox Manager API.
 	headerAPIKey = "X-API-Key"
-	// HeaderNextToken is returned by list endpoints for pagination.
+	// HeaderNextToken carries the next page token returned by list endpoints.
 	HeaderNextToken = "X-Next-Token"
 )
 
@@ -41,43 +36,31 @@ type Client struct {
 	manager *manager.ClientWithResponses
 }
 
-// Business error codes the Manager returns with HTTP 409 on connect/resume
-// when the sandbox tunnel cannot serve the request (see the sandboxes API
-// "tunnel errors" section).
+// Tunnel error codes the Manager returns with 409 on connect/resume when the tunnel cannot serve.
 const (
-	// TunnelExpiredCode means the original tunnel has expired; reconnecting
-	// will not restore the original address.
+	// TunnelExpiredCode means the tunnel expired; reconnecting cannot restore its address.
 	TunnelExpiredCode = "tunnel_expired"
-	// TunnelValidityInsufficientCode means the tunnel's remaining validity
-	// cannot cover the requested runtime plus a 5-minute margin.
+	// TunnelValidityInsufficientCode means the remaining validity cannot cover the runtime + 5m.
 	TunnelValidityInsufficientCode = "tunnel_validity_insufficient"
 )
 
-// APIError is an error returned by the DevBox API. It exposes the HTTP status
-// code, the Manager business error code (the body's "error" field, eg.
-// tunnel_expired) and the human-readable message so callers can branch on the
-// failure cause (eg. 401 == bad API key).
+// APIError exposes the HTTP status, business code (body "error") and message of a Manager failure.
 type APIError struct {
 	StatusCode int
 	Code       string
 	Message    string
 }
 
-// Error implements the error interface.
 func (e *APIError) Error() string {
 	return fmt.Sprintf(i18n.T(i18n.Msg.Client.APIErrorFormat), e.StatusCode, http.StatusText(e.StatusCode), e.Message)
 }
 
-// Is reports whether the error matches the given sentinel: an APIError with
-// status 401 matches ErrUnauthorized, so every unauthorized failure can be
-// recognized uniformly via errors.Is regardless of which code path built it.
+// Is makes a 401 APIError match ErrUnauthorized, whatever code path built it.
 func (e *APIError) Is(target error) bool {
 	return target == ErrUnauthorized && e.StatusCode == http.StatusUnauthorized
 }
 
-// APIErrorCode returns the Manager business error code carried by err (the
-// body's "error" field, eg. tunnel_expired). It returns "" when err is not an
-// APIError or carries no code.
+// APIErrorCode returns the business code carried by err, or "" when err has none.
 func APIErrorCode(err error) string {
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
@@ -86,17 +69,13 @@ func APIErrorCode(err error) string {
 	return ""
 }
 
-// UpgradeRequiredError is returned when the server rejects a request with
-// HTTP 426 because the CLI version is below the required minimum. Retrying
-// cannot succeed; the user must upgrade the CLI.
+// UpgradeRequiredError means the server rejected the CLI version with HTTP 426.
 type UpgradeRequiredError struct {
-	// Message is the server-provided explanation, empty when the response
-	// carries no parseable message.
+	// Message is the server-provided explanation, empty when unparseable.
 	Message string
 }
 
-// Error returns the server explanation followed by the one-click upgrade
-// commands, falling back to the localized hint when the server sent none.
+// Error returns Message followed by the one-click upgrade commands, or the localized hint.
 func (e *UpgradeRequiredError) Error() string {
 	msg := e.Message
 	if msg == "" {
@@ -105,15 +84,12 @@ func (e *UpgradeRequiredError) Error() string {
 	return fmt.Sprintf("\n%s\n%s\n%s\n", msg, i18n.T(i18n.Msg.Client.UpdateLabel), installCommands())
 }
 
-// DefaultHTTPTimeout is the default Manager API timeout. It is also the
-// fallback when the caller provides no http.Client.
+// DefaultHTTPTimeout is the Manager API timeout, also used when the caller passes no client.
 const DefaultHTTPTimeout = 30 * time.Second
 
-// maxErrorExcerpt bounds the error excerpt echoed for non-JSON bodies.
 const maxErrorExcerpt = 512
 
-// New builds a Client authenticated against the given server. An empty
-// apiKey skips the auth header.
+// New builds a Client for server; an empty apiKey skips the auth header.
 func New(server, apiKey string, httpClient *http.Client) (*Client, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: DefaultHTTPTimeout}
@@ -121,8 +97,7 @@ func New(server, apiKey string, httpClient *http.Client) (*Client, error) {
 	if httpClient.Transport == nil {
 		httpClient.Transport = http.DefaultTransport
 	}
-	// Only wrap once: re-wrapping an already-instrumented transport would
-	// duplicate log lines when the same http.Client is reused.
+	// Wrap only once, or reusing the same http.Client duplicates debug log lines.
 	if _, ok := httpClient.Transport.(*loggingTransport); !ok {
 		httpClient.Transport = &loggingTransport{base: httpClient.Transport}
 	}
@@ -153,8 +128,7 @@ func New(server, apiKey string, httpClient *http.Client) (*Client, error) {
 	return &Client{manager: apiClient}, nil
 }
 
-// checkStatus returns an *APIError derived from the DevBox error schema when
-// the HTTP response is not a 2xx. A 426 response maps to UpgradeRequiredError.
+// checkStatus converts a non-2xx response into an *APIError; a 426 maps to UpgradeRequiredError.
 func checkStatus(resp *http.Response, body []byte) error {
 	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 		return nil
@@ -170,7 +144,6 @@ func checkStatus(resp *http.Response, body []byte) error {
 		apiErr.Message = msg
 		return apiErr
 	}
-	// Non-JSON or unexpected body: echo a trimmed excerpt for debuggability.
 	msg = strings.TrimSpace(string(body))
 	if len(msg) > maxErrorExcerpt {
 		msg = msg[:maxErrorExcerpt] + "..."
@@ -179,9 +152,7 @@ func checkStatus(resp *http.Response, body []byte) error {
 	return apiErr
 }
 
-// serverError extracts the business error code and the human-readable message
-// from a DevBox error body ({"error": ..., "message": ...}), returning empty
-// strings for non-JSON bodies.
+// serverError parses {"error","message"} bodies; non-JSON bodies yield empty strings.
 func serverError(body []byte) (code, msg string) {
 	var e manager.Error
 	if err := json.Unmarshal(body, &e); err == nil {

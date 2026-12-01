@@ -9,8 +9,7 @@ import (
 	"runtime"
 )
 
-// One-click install/upgrade script URLs per channel, used by the HTTP 426
-// upgrade notice to tell the user how to upgrade the CLI.
+// Install script URLs per channel, shown in the HTTP 426 upgrade notice.
 const (
 	obsInstallSh     = "https://tools-artifact.developer.huaweicloud.com/sharedata/devbox/install.sh"
 	obsInstallPs     = "https://tools-artifact.developer.huaweicloud.com/sharedata/devbox/install.ps1"
@@ -20,8 +19,7 @@ const (
 	githubInstallPs  = "https://github.com/huaweicloud/devspace-devbox/releases/latest/download/install.ps1"
 )
 
-// installCommands returns the one-liner install/upgrade commands for the
-// current OS, ordered GitHub, GitCode, OBS.
+// installCommands returns the one-liner install/upgrade commands for the current OS.
 func installCommands() string {
 	if runtime.GOOS == "windows" {
 		return fmt.Sprintf("  # GitHub\n  irm %s | iex\n\n  # GitCode\n  irm %s | iex\n\n  # OBS\n  irm %s | iex",
