@@ -1,8 +1,7 @@
 """Interactive terminal (PTY) sessions inside a sandbox.
 
-Exposed as :attr:`Sandbox.pty` / :attr:`AsyncSandbox.pty`; input goes through
-:meth:`CommandHandle.send_stdin`, output arrives via the handle's event
-stream.
+Input goes through :meth:`CommandHandle.send_stdin`; output arrives on the
+handle's event stream.
 """
 
 from __future__ import annotations
@@ -35,10 +34,7 @@ class Pty:
         cwd: str | None = None,
         user: str | None = None,
     ) -> CommandHandle:
-        """Start an interactive process and return its process handle.
-
-        The first event of the handle's stream carries the process PID.
-        """
+        """Start an interactive process; the first stream event carries the PID."""
         size = size or PtySize()
         environment = {"TERM": "xterm-256color", **dict(envs or {})}
         process: dict[str, object] = {
@@ -57,7 +53,6 @@ class Pty:
         *,
         timeout: float | None = None,
     ) -> CommandHandle:
-        """Reconnect to an interactive process by process ID."""
         return CommandHandle(
             pid,
             self._commands,
@@ -67,7 +62,6 @@ class Pty:
         )
 
     def resize(self, pid: int, size: PtySize) -> None:
-        """Change the terminal dimensions for an interactive process."""
         self._transport().connect_unary(
             "/process.Process/Update",
             json_body={
@@ -97,10 +91,7 @@ class AsyncPty:
         cwd: str | None = None,
         user: str | None = None,
     ) -> AsyncCommandHandle:
-        """Start an interactive process and return its process handle.
-
-        The first event of the handle's stream carries the process PID.
-        """
+        """Start an interactive process; the first stream event carries the PID."""
         size = size or PtySize()
         environment = {"TERM": "xterm-256color", **dict(envs or {})}
         process: dict[str, object] = {
@@ -121,7 +112,6 @@ class AsyncPty:
         *,
         timeout: float | None = None,
     ) -> AsyncCommandHandle:
-        """Reconnect to an interactive process by process ID."""
         return AsyncCommandHandle(
             pid,
             self._commands,
@@ -131,7 +121,6 @@ class AsyncPty:
         )
 
     async def resize(self, pid: int, size: PtySize) -> None:
-        """Change the terminal dimensions for an interactive process."""
         transport = await self._transport()
         await transport.connect_unary(
             "/process.Process/Update",

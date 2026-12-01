@@ -1,7 +1,5 @@
 """Data-plane access to the sandbox-local envd service: metrics, environment
 variables and health.
-
-Exposed as :attr:`Sandbox.envd` / :attr:`AsyncSandbox.envd`.
 """
 
 from __future__ import annotations
@@ -14,8 +12,6 @@ from .models import EnvdHealth, EnvdMetrics
 
 
 class Envd:
-    """Synchronous EnvD runtime API operations."""
-
     def __init__(self, transport: Callable[[], SyncTransport]) -> None:
         self._transport = transport
 
@@ -37,7 +33,7 @@ class Envd:
 
 
 class AsyncEnvd:
-    """Asynchronous EnvD runtime API operations."""
+    """Asynchronous counterpart of :class:`Envd`."""
 
     def __init__(self, transport: Callable[[], Awaitable[AsyncTransport]]) -> None:
         self._transport = transport

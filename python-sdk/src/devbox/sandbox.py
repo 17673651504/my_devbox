@@ -1,8 +1,5 @@
-"""Sandbox lifecycle operations and the per-sandbox handles.
-
-:class:`Sandbox` / :class:`AsyncSandbox` are the main entry points; they
-carry the connection credentials and the ``commands`` / ``files`` / ``pty``
-/ ``git`` / ``envd`` data-plane namespaces.
+"""Sandbox lifecycle operations plus the :class:`Sandbox` / :class:`AsyncSandbox`
+handles that carry the data-plane namespaces.
 """
 
 from __future__ import annotations
@@ -66,10 +63,7 @@ class Sandboxes:
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
     ) -> Sandbox:
-        """Create a sandbox from a template and return its handle.
-
-        The handle carries a live envd connection with fresh credentials.
-        """
+        """Create a sandbox from a template; the handle carries fresh envd credentials."""
         payload = self._transport.request(
             "POST",
             "/sandboxes",
@@ -167,10 +161,7 @@ class AsyncSandboxes:
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
     ) -> AsyncSandbox:
-        """Create a sandbox from a template and return its handle.
-
-        The handle carries a live envd connection with fresh credentials.
-        """
+        """Create a sandbox from a template; the handle carries fresh envd credentials."""
         payload = await self._transport.request(
             "POST",
             "/sandboxes",
@@ -244,12 +235,8 @@ class AsyncSandboxes:
 class Sandbox:
     """The main synchronous entry point for one remote sandbox.
 
-    Runtime work is grouped by purpose: ``commands`` runs processes, ``files``
-    manages files, ``pty`` opens interactive terminals, and ``git`` performs
-    common repository operations.
-
-    Exiting its context manager deletes the remote sandbox. Call ``close()``
-    directly when only local connections should be released.
+    Exiting the context manager deletes the remote sandbox; ``close()`` only
+    releases local connections.
     """
 
     commands: Commands
@@ -273,16 +260,14 @@ class Sandbox:
         self._info = info
         self._connection = connection
         self._owns_control = owns_control
-        # Only handles created via Sandbox.create() own the sandbox; handles
-        # from Sandbox.connect() attach to a caller-owned sandbox and must
-        # not kill it on context-manager exit.
+        # Only create() handles own the sandbox; connect() handles attach to a
+        # caller-owned sandbox and must not kill it on context-manager exit.
         self._owns_sandbox = owns_sandbox
         self._killed = False
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: SyncTransport | None = None
-        # Single-flight guard: concurrent threads share one /connect refresh.
-        self._refresh_lock = threading.Lock()
+        self._connect_refresh_lock = threading.Lock()
         self.commands = Commands(self._gateway_transport)
         self.files = Filesystem(self._gateway_transport)
         self.pty = Pty(self.commands, self._gateway_transport)
@@ -298,16 +283,14 @@ class Sandbox:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        # Cleanup failures always propagate: Python chains them to the
-        # in-flight body exception (__context__), so a failed kill is visible
-        # instead of silently leaving a billed sandbox behind.
+        # Cleanup failures always propagate: Python chains them to the in-flight
+        # body exception (__context__), so a failed kill cannot pass silently.
         if self._owns_sandbox:
             self.kill()
         self.close()
 
     @property
     def sandbox_id(self) -> str:
-        """The sandbox ID of this handle."""
         return self._info.sandbox_id
 
     @property
@@ -434,10 +417,8 @@ class Sandbox:
     def pause(
         self, *, memory: bool | None = None, mode: Literal["full", "filesystem"] | None = None
     ) -> None:
-        """Save memory and disk, then close local runtime connections.
-
-        Manager does not expire paused sandbox records. Context manager exit
-        still deletes it; use ``close()`` to leave it available for resume.
+        """Save memory and disk, then close local runtime connections. Context
+        manager exit still deletes it; use ``close()`` to keep it resumable.
         """
         self._control.request(
             "POST", f"/sandboxes/{_id(self.sandbox_id)}/pause", json_body=_pause_body(memory, mode)
@@ -501,10 +482,9 @@ class Sandbox:
     def _refresh_connection_if_needed(self) -> None:
         if not _token_needs_refresh(self._connection):
             return
-        # Single-flight: concurrent callers share one /connect refresh
-        # instead of stampeding the Manager with duplicate requests; the
-        # lock re-checks the token after acquiring.
-        with self._refresh_lock:
+        # Single-flight: concurrent callers share one /connect refresh instead
+        # of stampeding the Manager; the lock re-checks the token after acquiring.
+        with self._connect_refresh_lock:
             if not _token_needs_refresh(self._connection):
                 return
             old_url = _gateway_url(self._connection, self._gateway_url_override)
@@ -579,16 +559,14 @@ class AsyncSandbox:
         self._info = info
         self._connection = connection
         self._owns_control = owns_control
-        # Only handles created via AsyncSandbox.create() own the sandbox;
-        # handles from AsyncSandbox.connect() attach to a caller-owned
-        # sandbox and must not kill it on context-manager exit.
+        # Only create() handles own the sandbox; connect() handles attach to a
+        # caller-owned sandbox and must not kill it on context-manager exit.
         self._owns_sandbox = owns_sandbox
         self._killed = False
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: AsyncTransport | None = None
-        # Single-flight guard: concurrent tasks share one /connect refresh.
-        self._refresh_lock = asyncio.Lock()
+        self._connect_refresh_lock = asyncio.Lock()
         self.commands = AsyncCommands(self._gateway_transport)
         self.files = AsyncFilesystem(self._gateway_transport)
         self.pty = AsyncPty(self.commands, self._gateway_transport)
@@ -604,16 +582,14 @@ class AsyncSandbox:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        # Cleanup failures always propagate: Python chains them to the
-        # in-flight body exception (__context__), so a failed kill is visible
-        # instead of silently leaving a billed sandbox behind.
+        # Cleanup failures always propagate: Python chains them to the in-flight
+        # body exception (__context__), so a failed kill cannot pass silently.
         if self._owns_sandbox:
             await self.kill()
         await self.close()
 
     @property
     def sandbox_id(self) -> str:
-        """The sandbox ID of this handle."""
         return self._info.sandbox_id
 
     @property
@@ -804,9 +780,8 @@ class AsyncSandbox:
         if not _token_needs_refresh(self._connection):
             return
         # Single-flight: concurrent tasks share one /connect refresh instead
-        # of stampeding the Manager with duplicate requests; the lock
-        # re-checks the token after acquiring.
-        async with self._refresh_lock:
+        # of stampeding the Manager; the lock re-checks the token after acquiring.
+        async with self._connect_refresh_lock:
             if not _token_needs_refresh(self._connection):
                 return
             old_url = _gateway_url(self._connection, self._gateway_url_override)
@@ -1031,10 +1006,8 @@ def _response_integer(value: str, field: str) -> int:
 
 
 def _id(value: str) -> str:
-    # Sandbox identifiers are opaque 1-128 character tokens of
-    # [A-Za-z0-9_-]. Enforcing the whitelist keeps values like "." or ".."
-    # out of request paths, where URL normalization would silently rewrite
-    # the endpoint (quote(safe="") does not help: quote("..") == "..").
+    # Sandbox IDs are 1-128 chars of [A-Za-z0-9_-]; the whitelist keeps "." and
+    # ".." out of request paths, where URL normalization would rewrite the endpoint.
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
         raise ValueError("identifier must be 1-128 characters of [A-Za-z0-9_-]")
     return value

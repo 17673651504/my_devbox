@@ -1,8 +1,5 @@
 """Process operations inside a sandbox: run commands, reconnect to running
-processes, and deliver input and signals by process ID.
-
-Exposed as :attr:`Sandbox.commands` / :attr:`AsyncSandbox.commands`; see
-:mod:`devbox.pty` for interactive terminal sessions.
+processes, and send input or signals by process ID.
 """
 
 from __future__ import annotations
@@ -71,22 +68,18 @@ class CommandHandle:
         return self._result
 
     def send_stdin(self, data: str | bytes) -> None:
-        """Send data to the process standard input."""
         self._ensure_active()
         self._commands.send_input(self.pid, data, self._input_stream)
 
     def close_stdin(self) -> None:
-        """Close the process standard input stream."""
         self._ensure_active()
         self._commands.close_stdin(self.pid)
 
     def send_signal(self, signal: Literal["SIGTERM", "SIGKILL"]) -> None:
-        """Send a POSIX signal such as ``SIGTERM`` to the process."""
         self._ensure_active()
         self._commands.send_signal(self.pid, signal)
 
     def kill(self) -> None:
-        """Terminate the process with ``SIGKILL``."""
         self.send_signal("SIGKILL")
 
     def disconnect(self) -> None:
@@ -166,11 +159,9 @@ class Commands:
         on_stderr: OutputHandler | None = None,
         check: bool = True,
     ) -> CommandResult | CommandHandle:
-        """Run a shell command or return a handle for a background command.
+        """Run a shell command, or return a handle when ``background`` is true.
 
-        Foreground runs collect stdout/stderr and raise
-        :class:`CommandExitError` on a nonzero exit when ``check`` is true;
-        ``background=True`` returns a :class:`CommandHandle` immediately.
+        Foreground runs raise :class:`CommandExitError` on nonzero exit if ``check``.
         """
         if background and (on_stdout is not None or on_stderr is not None):
             raise ValueError("background output callbacks belong on handle.wait()")
@@ -201,16 +192,13 @@ class Commands:
         return tuple(ProcessInfo.from_wire(item) for item in _items(payload, "processes"))
 
     def send_stdin(self, pid: int, data: str | bytes) -> None:
-        """Send standard input to a process by process ID."""
         self.send_input(pid, data, "stdin")
 
     def close_stdin(self, pid: int) -> None:
-        """Close standard input for a process by process ID."""
         _validate_pid(pid)
         self._transport().connect_unary(f"{_PROCESS}/CloseStdin", {"process": {"pid": pid}})
 
     def send_signal(self, pid: int, signal: Literal["SIGTERM", "SIGKILL"]) -> None:
-        """Send a POSIX signal to a process by process ID."""
         _validate_pid(pid)
         self._transport().connect_unary(
             f"{_PROCESS}/SendSignal",
@@ -282,8 +270,7 @@ class Commands:
 class AsyncCommandHandle:
     """Asynchronous counterpart of :class:`CommandHandle`.
 
-    Consumes the process event stream until exit; ``wait`` collects the
-    output and returns the final :class:`CommandResult`.
+    ``wait`` drains the process event stream until exit.
     """
 
     def __init__(
@@ -336,12 +323,10 @@ class AsyncCommandHandle:
         await self._commands.close_stdin(self.pid)
 
     async def send_signal(self, signal: Literal["SIGTERM", "SIGKILL"]) -> None:
-        """Deliver a signal to this process; only SIGTERM and SIGKILL are supported."""
         self._ensure_active()
         await self._commands.send_signal(self.pid, signal)
 
     async def kill(self) -> None:
-        """Force-kill this process (SIGKILL)."""
         await self.send_signal("SIGKILL")
 
     async def disconnect(self) -> None:
@@ -463,17 +448,14 @@ class AsyncCommands:
         return tuple(ProcessInfo.from_wire(item) for item in _items(payload, "processes"))
 
     async def send_stdin(self, pid: int, data: str | bytes) -> None:
-        """Send standard input to a process by process ID."""
         await self.send_input(pid, data, "stdin")
 
     async def close_stdin(self, pid: int) -> None:
-        """Close standard input for a process by process ID."""
         _validate_pid(pid)
         transport = await self._transport()
         await transport.connect_unary(f"{_PROCESS}/CloseStdin", {"process": {"pid": pid}})
 
     async def send_signal(self, pid: int, signal: Literal["SIGTERM", "SIGKILL"]) -> None:
-        """Send a POSIX signal to a process by process ID."""
         _validate_pid(pid)
         transport = await self._transport()
         await transport.connect_unary(

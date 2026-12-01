@@ -21,8 +21,7 @@ from .errors import ProtocolError, raise_connect_error, raise_for_response, tran
 
 _CONNECT_RETRY_DELAYS = (0.1, 0.2)
 # Total wall-clock budget for the connection-retry loop: without it, three
-# attempts against a black-holed endpoint each block for the full read
-# timeout before the caller sees a failure.
+# attempts against a black-holed endpoint block for the full read timeout each.
 _RETRY_BUDGET_SECONDS = 30.0
 _CONNECT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)
 _CONNECT_HEADERS = {
@@ -54,9 +53,8 @@ class SyncTransport:
         request_headers = {"User-Agent": f"devbox-python-sdk/{__version__}", **headers}
         connect = 5.0 if connect_timeout is None else connect_timeout
         event_hooks = {"response": [response_hook]} if response_hook else None
-        # Per-phase timeout: the connect phase fails fast (httpx default 5s
-        # when None) so a black-holed endpoint surfaces in seconds instead of
-        # timeout * attempts; read/write/pool keep the caller's budget.
+        # Per-phase timeout: connect fails fast (httpx default 5s when None) so a
+        # black-holed endpoint surfaces in seconds; read/write/pool keep the budget.
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
             headers=request_headers,

@@ -1,6 +1,5 @@
-"""Streaming / concurrency scenario tests: frame-splitting decoder,
-single-flight credential refresh (sync and async) and kill terminal
-semantics."""
+"""Streaming and concurrency scenarios: frame-splitting decoder, single-flight
+credential refresh (sync and async) and kill terminal semantics."""
 
 import asyncio
 import json
@@ -105,7 +104,6 @@ class TestSingleFlightRefresh:
             thread.join()
 
         assert len(results) == 2
-        # Both concurrent callers shared one /connect refresh:
         assert _connect_call_count(control) == 1
 
     @pytest.mark.asyncio
