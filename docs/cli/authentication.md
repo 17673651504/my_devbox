@@ -21,6 +21,8 @@ CLI 会打开浏览器引导你完成身份认证。登录页会把 API Key 和�
 
 ## 使用 API Key
 
+API Key 的概念、权限与获取方式见 [API Key](../api-key.md)；管理接口见 [API Key 管理 API](../api/api-keys.md)。
+
 固定服务账号或自动化任务可以使用 API Key 直接登录：
 
 ```bash
@@ -34,14 +36,6 @@ export HW_DEVBOX_API_KEY="your-api-key"
 ```
 
 不要把真实 API Key 直接写进命令、脚本或流水线定义。应通过受保护的环境变量或密钥服务注入。
-
-### 获取 API Key
-
-你可以在 API Key 管理页面创建和管理 API Key：
-
-> **API Key 管理页面**：<https://devstation.connect.huaweicloud.com/space/devbox/apikey>
-
-登录时若提示 API Key 数量超上限，请前往管理页面删除不再使用的 Key 后重试。
 
 ## 凭据解析优先级
 

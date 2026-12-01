@@ -4,6 +4,7 @@ DevBox API 分为沙箱管理与沙箱内操作。各资源页面列出真实 HT
 
 | 资源 | 请求地址 | 鉴权 |
 | --- | --- | --- |
+| [API Key](./api-keys.md) | 云开发环境开放接口的服务地址（`DEVSTAGE_API_URL`） | AK/SK（IAM5.0）或 Cookie（IAM3.0） |
 | [沙箱](./sandboxes.md)、[模板](./templates.md) | 生产管理面 `https://devbox.developer.myhuaweicloud.com` | `X-API-Key` |
 | [进程与终端](./processes.md)、[文件系统](./filesystem.md) | 创建或连接响应中的 `envdUrl` | `Cookie: relay_token=<connectToken>` |
 
@@ -17,6 +18,8 @@ export DEVBOX_API_KEY="<devbox scope 的 API Key>"
 ```
 
 API Key 对应的 Namespace 决定沙箱归属，调用时不需要传入 Namespace。
+
+API Key 的获取方式见 [API Key](../api-key.md)。
 
 创建沙箱或调用 [connect](./sandboxes.md#connect) 后，从响应中取得 `sandboxID`、`envdUrl` 和 `connectToken`。
 

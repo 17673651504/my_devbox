@@ -24,6 +24,8 @@ npm install devbox-js-sdk
 
 准备 DevBox API Key。SDK 默认连接生产管理面 `https://devbox.developer.myhuaweicloud.com`。不要将 API Key 写入源码或提交到 Git。
 
+API Key 的获取方式见 [API Key](./api-key.md)。
+
 ::: code-group
 ```bash [Linux / macOS]
 export DEVBOX_API_KEY="<你的 API Key>"
