@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any, Literal
 
@@ -475,11 +476,21 @@ class Sandbox:
         )
         return self._info
 
-    def get_metrics(self) -> tuple[SandboxMetrics, ...]:
-        """Return the historical metrics series collected every 5 seconds."""
+    def get_metrics(
+        self,
+        *,
+        start: int | datetime | None = None,
+        end: int | datetime | None = None,
+    ) -> tuple[SandboxMetrics, ...]:
+        """Return the historical metrics series collected every 5 seconds.
+
+        Both bounds are optional (Unix seconds or :class:`datetime`), aligned
+        with e2b; omitting them returns the full collected series.
+        """
         payload = self._control.request(
             "GET",
             f"/sandboxes/{_id(self.sandbox_id)}/metrics",
+            params=_metric_params(start, end),
         )
         return tuple(SandboxMetrics.from_wire(item) for item in _items(payload))
 
@@ -799,11 +810,21 @@ class AsyncSandbox:
         )
         return self._info
 
-    async def get_metrics(self) -> tuple[SandboxMetrics, ...]:
-        """Return the historical metrics series collected every 5 seconds."""
+    async def get_metrics(
+        self,
+        *,
+        start: int | datetime | None = None,
+        end: int | datetime | None = None,
+    ) -> tuple[SandboxMetrics, ...]:
+        """Return the historical metrics series collected every 5 seconds.
+
+        Both bounds are optional (Unix seconds or :class:`datetime`), aligned
+        with e2b; omitting them returns the full collected series.
+        """
         payload = await self._control.request(
             "GET",
             f"/sandboxes/{_id(self.sandbox_id)}/metrics",
+            params=_metric_params(start, end),
         )
         return tuple(SandboxMetrics.from_wire(item) for item in _items(payload))
 
@@ -1137,6 +1158,23 @@ def _sandbox_ids(values: Sequence[str]) -> tuple[str, ...]:
     if not ids or len(ids) > 100:
         raise ValueError("sandbox_ids must contain between 1 and 100 unique IDs")
     return ids
+
+
+def _metric_params(start: int | datetime | None, end: int | datetime | None) -> dict[str, int]:
+    params: dict[str, int] = {}
+    if start is not None:
+        params["start"] = _metric_timestamp(start)
+    if end is not None:
+        params["end"] = _metric_timestamp(end)
+    return params
+
+
+def _metric_timestamp(value: int | datetime) -> int:
+    if isinstance(value, int):
+        return value
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return int(value.timestamp())
 
 
 def _checked_timeout(timeout: int) -> int:

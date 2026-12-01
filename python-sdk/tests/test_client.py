@@ -730,6 +730,9 @@ def test_sandbox_metrics_series_and_batch() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/sandboxes/sbx_123/metrics":
+            if request.url.params.get("start") is not None:
+                assert request.url.params.get("start") == "1000"
+                assert request.url.params.get("end") == "2000"
             return httpx.Response(200, json=[point])
         if request.url.path == "/sandboxes/metrics":
             assert request.url.params.get("sandbox_ids") == "sbx_123,sbx_456"
@@ -748,6 +751,10 @@ def test_sandbox_metrics_series_and_batch() -> None:
             assert sample.cpu_possible == 2
             assert sample.cpu_write_pending_ms == 0
             assert sample.envd_version == "0.3.0"
+
+            bounded = sandbox.get_metrics(start=1000, end=2000)
+            assert len(bounded) == 1
+            assert bounded[0].timestamp_unix == 1794988800
 
             latest = api.sandboxes.metrics(["sbx_123", "sbx_456", "sbx_123"])
             assert list(latest) == ["sbx_123"]
@@ -790,6 +797,9 @@ async def test_async_sandbox_metrics_series_and_batch() -> None:
             series = await sandbox.get_metrics()
             assert len(series) == 1
             assert series[0].envd_version == "0.3.0"
+
+            bounded = await sandbox.get_metrics(start=1000, end=2000)
+            assert len(bounded) == 1
 
             latest = await api.sandboxes.metrics(["sbx_123"])
             assert latest["sbx_123"].cpu_used_pct == 12.5

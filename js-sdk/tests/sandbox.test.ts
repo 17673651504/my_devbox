@@ -524,15 +524,18 @@ describe("sandbox metrics", () => {
     envdVersion: "0.3.0",
   };
 
-  it("fetches the historical series", async () => {
+  it("fetches the historical series with optional bounds", async () => {
     agent = mockAgent();
     const manager = agent.get("https://manager.example.test");
     manager
       .intercept({ path: "/sandboxes/sbx-1/connect", method: "POST" })
       .reply(201, sandboxResponse);
     manager
+      .intercept({ path: "/sandboxes/sbx-1/metrics", method: "GET" })
+      .reply(200, [metricsPoint]);
+    manager
       .intercept({
-        path: "/sandboxes/sbx-1/metrics",
+        path: "/sandboxes/sbx-1/metrics?start=1000&end=2000",
         method: "GET",
       })
       .reply(200, [metricsPoint]);
@@ -553,6 +556,10 @@ describe("sandbox metrics", () => {
       expect(point.cpuPossible).toBe(2);
       expect(point.cpuWritePendingMs).toBe(0);
       expect(point.envdVersion).toBe("0.3.0");
+
+      const bounded = await sandbox.getMetrics({ start: 1000, end: 2000 });
+      expect(bounded).toHaveLength(1);
+      expect(bounded.at(0)?.timestampUnix).toBe(1_794_988_800);
       agent.assertNoPendingInterceptors();
     } finally {
       await client.close();
