@@ -19,9 +19,9 @@ from devbox import (
     SandboxLifecycle,
     SandboxState,
 )
-from devbox.config import ConnectionConfig
+from devbox.connection_config import ConnectionConfig
 from devbox.models import SandboxConnection
-from devbox.sandbox import _checked_timeout, _gateway_headers, _gateway_url
+from devbox.sandbox.sandbox_api import _checked_timeout, _gateway_headers, _gateway_url
 
 
 def test_pause_resume_replaces_runtime_credentials() -> None:
@@ -110,8 +110,11 @@ async def test_cancelled_sandbox_open_closes_client(operation: str) -> None:
     transport = AsyncMock()
     config = ConnectionConfig.resolve(api_key="test")
     with (
-        patch("devbox.sandbox._async_control", return_value=(config, transport)),
-        patch(f"devbox.sandbox.AsyncSandboxes.{operation}", side_effect=asyncio.CancelledError),
+        patch("devbox.sandbox_async.main._async_control", return_value=(config, transport)),
+        patch(
+            f"devbox.sandbox_async.main.AsyncSandboxes.{operation}",
+            side_effect=asyncio.CancelledError,
+        ),
         pytest.raises(asyncio.CancelledError),
     ):
         await getattr(AsyncSandbox, operation)("test", api_key="test")

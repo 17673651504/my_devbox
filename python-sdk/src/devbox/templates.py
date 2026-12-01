@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from ._transport import AsyncTransport, SyncTransport
+from .api.client._transport import AsyncTransport, SyncTransport
 from .errors import ProtocolError
 from .models import TemplateInfo
 

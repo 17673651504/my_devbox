@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { resolveConfig } from '../src/config.js';
+import { resolveConfig } from '../src/connectionConfig.js';
 import { ConfigurationError } from '../src/errors.js';
 
 describe('resolveConfig', () => {

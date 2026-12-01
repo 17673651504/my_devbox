@@ -16,9 +16,9 @@ from devbox import (
     ProtocolError,
     RequestTimeoutError,
 )
-from devbox._transport import AsyncTransport, SyncTransport
-from devbox.commands import AsyncCommands, CommandHandle, Commands
-from devbox.pty import AsyncPty, Pty
+from devbox.api.client._transport import AsyncTransport, SyncTransport
+from devbox.sandbox.commands.main import AsyncCommands, CommandHandle, Commands
+from devbox.sandbox.commands.pty import AsyncPty, Pty
 
 
 @pytest.mark.parametrize("elapsed, error", [(2, RequestTimeoutError), (0.1, ProtocolError)])
@@ -33,7 +33,7 @@ def test_command_missing_exit_status_at_deadline(elapsed: float, error: type[Exc
     handle = CommandHandle(1, commands, events(), reconnect_timeout=1)
     with (
         patch.object(commands, "start", return_value=handle),
-        patch("devbox.commands.time.monotonic", side_effect=[100, 100 + elapsed]),
+        patch("devbox.sandbox.commands.main.time.monotonic", side_effect=[100, 100 + elapsed]),
         pytest.raises(error),
     ):
         commands.run("test", timeout=1)
@@ -50,7 +50,7 @@ def test_background_wait_does_not_infer_timeout_from_elapsed_time() -> None:
     handle = CommandHandle(1, commands, events(), reconnect_timeout=1)
     with (
         patch.object(commands, "start", return_value=handle),
-        patch("devbox.commands.time.monotonic", side_effect=[100, 110]),
+        patch("devbox.sandbox.commands.main.time.monotonic", side_effect=[100, 110]),
     ):
         pending = commands.run("test", timeout=1, background=True)
         with pytest.raises(ProtocolError, match="without an exit status"):

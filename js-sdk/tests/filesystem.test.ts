@@ -4,8 +4,8 @@
 
 import type { MockAgent } from 'undici';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Filesystem } from '../src/filesystem.js';
 import { Transport } from '../src/internal/transport.js';
+import { Filesystem } from '../src/sandbox/filesystem/index.js';
 import { mockAgent } from './helpers.js';
 
 describe('Filesystem', () => {

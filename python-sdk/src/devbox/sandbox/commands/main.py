@@ -11,9 +11,9 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterator, Mapping
 from typing import Any, Literal, overload
 
-from ._transport import AsyncTransport, SyncTransport
-from .errors import CommandExitError, ConfigurationError, ProtocolError, RequestTimeoutError
-from .models import CommandResult, OutputChunk, ProcessInfo, PtySize
+from ...api.client._transport import AsyncTransport, SyncTransport
+from ...errors import CommandExitError, ConfigurationError, ProtocolError, RequestTimeoutError
+from ...models import CommandResult, OutputChunk, ProcessInfo, PtySize
 
 OutputHandler = Callable[[str], None]
 AsyncOutputHandler = Callable[[str], Awaitable[None] | None]

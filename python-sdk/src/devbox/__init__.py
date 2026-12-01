@@ -46,8 +46,6 @@ __all__ = [
 
 from ._version import __version__
 from .client import AsyncDevBox, DevBox
-from .commands import AsyncCommandHandle, CommandHandle
-from .envd import AsyncEnvd, Envd
 from .errors import (
     AuthenticationError,
     CommandExitError,
@@ -63,7 +61,6 @@ from .errors import (
     ServiceUnavailableError,
     ValidationError,
 )
-from .git import GitCredentials
 from .models import (
     CommandResult,
     EnvdHealth,
@@ -80,4 +77,8 @@ from .models import (
     SandboxState,
     TemplateInfo,
 )
-from .sandbox import AsyncSandbox, Sandbox
+from .sandbox.commands.main import AsyncCommandHandle, CommandHandle
+from .sandbox.envd_api import AsyncEnvd, Envd
+from .sandbox.git import GitCredentials
+from .sandbox_async.main import AsyncSandbox
+from .sandbox_sync.main import Sandbox

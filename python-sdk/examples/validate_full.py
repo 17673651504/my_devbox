@@ -33,7 +33,7 @@ from devbox import (
     SandboxState,
     TemplateInfo,
 )
-from devbox.config import ConnectionConfig
+from devbox.connection_config import ConnectionConfig
 
 LOG = logging.getLogger(__name__)
 T = TypeVar("T")

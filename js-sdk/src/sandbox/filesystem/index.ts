@@ -8,10 +8,10 @@ import { mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { NotFoundError, ProtocolError } from './errors.js';
-import type { Transport } from './internal/transport.js';
-import { objectValue, type WireObject } from './internal/wire.js';
-import { type FileInfo, type FileWatchEvent, parseFileInfo } from './models.js';
+import { NotFoundError, ProtocolError } from '../../errors.js';
+import type { Transport } from '../../internal/transport.js';
+import { objectValue, type WireObject } from '../../internal/wire.js';
+import { type FileInfo, type FileWatchEvent, parseFileInfo } from '../../models.js';
 
 const FILESYSTEM = '/filesystem.Filesystem';
 type TransportProvider = () => Promise<Transport>;

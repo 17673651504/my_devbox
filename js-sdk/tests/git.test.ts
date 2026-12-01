@@ -4,9 +4,9 @@
 
 import type { MockAgent } from 'undici';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Commands } from '../src/commands.js';
-import { Git } from '../src/git.js';
 import { Transport } from '../src/internal/transport.js';
+import { Commands } from '../src/sandbox/commands/index.js';
+import { Git } from '../src/sandbox/git/index.js';
 import { connectBody, mockAgent } from './helpers.js';
 
 describe('Git', () => {

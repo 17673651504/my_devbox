@@ -6,9 +6,9 @@ from typing import Any
 import httpx
 import pytest
 
-from devbox._transport import AsyncTransport, SyncTransport
-from devbox.envd import AsyncEnvd, Envd
+from devbox.api.client._transport import AsyncTransport, SyncTransport
 from devbox.models import OomKill
+from devbox.sandbox.envd_api import AsyncEnvd, Envd
 
 
 def test_envd_reads_metrics_envs_and_health() -> None:

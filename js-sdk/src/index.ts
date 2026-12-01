@@ -3,13 +3,7 @@
  */
 
 export { DevBox } from './client.js';
-export {
-  CommandHandle,
-  type OutputHandler,
-  type RunOptions,
-  type WaitOptions,
-} from './commands.js';
-export type { DevBoxOptions } from './config.js';
+export type { DevBoxOptions } from './connectionConfig.js';
 export {
   AuthenticationError,
   CommandExitError,
@@ -25,8 +19,6 @@ export {
   ServiceUnavailableError,
   ValidationError,
 } from './errors.js';
-export type { ListFilesOptions, WriteFileOptions } from './filesystem.js';
-export type { GitCredentials, GitNetworkOptions } from './git.js';
 export type { EnvdHealth, EnvdMetrics, OomKill } from './models.js';
 export {
   type CommandResult,
@@ -41,12 +33,20 @@ export {
   SandboxState,
   type TemplateInfo,
 } from './models.js';
-export type { PtyStartOptions } from './pty.js';
+export {
+  CommandHandle,
+  type OutputHandler,
+  type RunOptions,
+  type WaitOptions,
+} from './sandbox/commands/index.js';
+export type { PtyStartOptions } from './sandbox/commands/pty.js';
+export type { ListFilesOptions, WriteFileOptions } from './sandbox/filesystem/index.js';
+export type { GitCredentials, GitNetworkOptions } from './sandbox/git/index.js';
 export {
   type ConnectSandboxOptions,
   type CreateSandboxOptions,
   type ListSandboxesOptions,
   type PauseSandboxOptions,
   Sandbox,
-} from './sandbox.js';
+} from './sandbox/index.js';
 export { VERSION } from './version.js';

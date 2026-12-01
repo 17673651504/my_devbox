@@ -2,8 +2,8 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-import type { Commands } from './commands.js';
-import type { CommandResult } from './models.js';
+import type { CommandResult } from '../../models.js';
+import type { Commands } from '../commands/index.js';
 
 /** Credentials passed to git via a sandbox-side credential helper. */
 export interface GitCredentials {

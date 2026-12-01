@@ -7,9 +7,9 @@ from typing import Any
 import httpx
 import pytest
 
-from devbox._transport import AsyncTransport, SyncTransport
-from devbox.filesystem import AsyncFilesystem, Filesystem
+from devbox.api.client._transport import AsyncTransport, SyncTransport
 from devbox.models import FileType
+from devbox.sandbox.filesystem.main import AsyncFilesystem, Filesystem
 
 
 def test_files_use_rest_content_and_connect_metadata() -> None:

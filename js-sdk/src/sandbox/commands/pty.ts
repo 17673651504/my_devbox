@@ -2,9 +2,9 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-import { CommandHandle, type Commands, validatePid } from './commands.js';
-import type { Transport } from './internal/transport.js';
-import type { PtySize } from './models.js';
+import type { Transport } from '../../internal/transport.js';
+import type { PtySize } from '../../models.js';
+import { CommandHandle, type Commands, validatePid } from './index.js';
 
 type TransportProvider = () => Promise<Transport>;
 

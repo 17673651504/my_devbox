@@ -5,11 +5,11 @@
 import { Buffer } from 'node:buffer';
 import type { MockAgent } from 'undici';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { type CommandHandle, Commands, type RunOptions } from '../src/commands.js';
 import { CommandExitError, ConfigurationError } from '../src/errors.js';
 import { Transport } from '../src/internal/transport.js';
 import type { CommandResult } from '../src/models.js';
-import { Pty } from '../src/pty.js';
+import { type CommandHandle, Commands, type RunOptions } from '../src/sandbox/commands/index.js';
+import { Pty } from '../src/sandbox/commands/pty.js';
 import { connectBody, mockAgent } from './helpers.js';
 
 describe('Commands', () => {

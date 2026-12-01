@@ -1,0 +1,443 @@
+"""Collection-level sandbox operations against the Manager API."""
+
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Literal
+
+from ..api.client._transport import AsyncTransport, SyncTransport
+from ..connection_config import ConnectionConfig
+from ..errors import ProtocolError
+from ..models import Page, SandboxConnection, SandboxInfo, SandboxLifecycle, SandboxState
+
+if TYPE_CHECKING:
+    from ..sandbox_async.main import AsyncSandbox
+    from ..sandbox_sync.main import Sandbox
+
+_TOKEN_REFRESH_WINDOW_SECONDS = 300
+_CONNECT_TOKEN_REFRESHED_HEADER = "X-Devbox-Connect-Token-Refreshed"
+_CONNECT_TOKEN_EXPIRATION_HEADER = "X-Devbox-Connect-Token-Expiration"
+
+
+class Sandboxes:
+    """Sandbox lifecycle operations bound to a reusable client."""
+
+    def __init__(
+        self,
+        transport: SyncTransport,
+        request_timeout: float = 30.0,
+        *,
+        gateway_url: str | None = None,
+        owns_control: bool = False,
+    ) -> None:
+        self._transport = transport
+        self._request_timeout = request_timeout
+        self._gateway_url = gateway_url
+        self._owns_control = owns_control
+
+    def create(
+        self,
+        template: str = "default",
+        *,
+        timeout: int = 300,
+        envs: Mapping[str, str] | None = None,
+        metadata: Mapping[str, str] | None = None,
+        build_id: str | None = None,
+        lifecycle: SandboxLifecycle | None = None,
+        network: Mapping[str, bool] | None = None,
+    ) -> Sandbox:
+        """Create a sandbox from a template; the handle carries fresh envd credentials."""
+        payload = self._transport.request(
+            "POST",
+            "/sandboxes",
+            json_body=_create_body(
+                template,
+                timeout,
+                envs,
+                metadata,
+                build_id,
+                lifecycle,
+                network,
+            ),
+        )
+        info, connection = _sandbox_payload(payload)
+        from devbox.sandbox_sync.main import Sandbox
+
+        return Sandbox(
+            self._transport,
+            info,
+            connection,
+            request_timeout=self._request_timeout,
+            gateway_url=self._gateway_url,
+            owns_control=self._owns_control,
+            owns_sandbox=True,
+        )
+
+    def connect(self, sandbox_id: str, *, timeout: int = 300) -> Sandbox:
+        """Fetch Gateway credentials, resuming a paused sandbox when needed."""
+        payload = self._transport.request(
+            "POST",
+            f"/sandboxes/{_id(sandbox_id)}/connect",
+            json_body={"timeout": _checked_timeout(timeout)},
+        )
+        info, connection = _sandbox_payload(payload)
+        from devbox.sandbox_sync.main import Sandbox
+
+        return Sandbox(
+            self._transport,
+            info,
+            connection,
+            request_timeout=self._request_timeout,
+            gateway_url=self._gateway_url,
+            owns_control=self._owns_control,
+            owns_sandbox=False,
+        )
+
+    def get(self, sandbox_id: str) -> SandboxInfo:
+        """Return full details for a sandbox."""
+        return SandboxInfo.from_wire(
+            _mapping(self._transport.request("GET", f"/sandboxes/{_id(sandbox_id)}"))
+        )
+
+    def list(
+        self,
+        *,
+        template: str | None = None,
+        metadata: str | None = None,
+        states: Sequence[SandboxState | str] = (),
+        limit: int | None = None,
+        next_token: str | None = None,
+        started_after: str | None = None,
+        order: Literal["asc", "desc"] | None = None,
+    ) -> Page[SandboxInfo]:
+        """Return a filtered, paginated list of sandboxes."""
+        payload, headers = self._transport.request_with_headers(
+            "GET",
+            "/sandboxes",
+            params=_list_params(
+                metadata, states, limit, next_token, template, started_after, order
+            ),
+        )
+        return _sandbox_page(payload, headers.get("X-Next-Token"), headers.get("X-Total-Running"))
+
+
+class AsyncSandboxes:
+    """Asynchronous sandbox lifecycle operations bound to a reusable client."""
+
+    def __init__(
+        self,
+        transport: AsyncTransport,
+        request_timeout: float = 30.0,
+        *,
+        gateway_url: str | None = None,
+        owns_control: bool = False,
+    ) -> None:
+        self._transport = transport
+        self._request_timeout = request_timeout
+        self._gateway_url = gateway_url
+        self._owns_control = owns_control
+
+    async def create(
+        self,
+        template: str = "default",
+        *,
+        timeout: int = 300,
+        envs: Mapping[str, str] | None = None,
+        metadata: Mapping[str, str] | None = None,
+        build_id: str | None = None,
+        lifecycle: SandboxLifecycle | None = None,
+        network: Mapping[str, bool] | None = None,
+    ) -> AsyncSandbox:
+        """Create a sandbox from a template; the handle carries fresh envd credentials."""
+        payload = await self._transport.request(
+            "POST",
+            "/sandboxes",
+            json_body=_create_body(
+                template,
+                timeout,
+                envs,
+                metadata,
+                build_id,
+                lifecycle,
+                network,
+            ),
+        )
+        info, connection = _sandbox_payload(payload)
+        from devbox.sandbox_async.main import AsyncSandbox
+
+        return AsyncSandbox(
+            self._transport,
+            info,
+            connection,
+            request_timeout=self._request_timeout,
+            gateway_url=self._gateway_url,
+            owns_control=self._owns_control,
+            owns_sandbox=True,
+        )
+
+    async def connect(self, sandbox_id: str, *, timeout: int = 300) -> AsyncSandbox:
+        """Fetch Gateway credentials, resuming a paused sandbox when needed."""
+        payload = await self._transport.request(
+            "POST",
+            f"/sandboxes/{_id(sandbox_id)}/connect",
+            json_body={"timeout": _checked_timeout(timeout)},
+        )
+        info, connection = _sandbox_payload(payload)
+        from devbox.sandbox_async.main import AsyncSandbox
+
+        return AsyncSandbox(
+            self._transport,
+            info,
+            connection,
+            request_timeout=self._request_timeout,
+            gateway_url=self._gateway_url,
+            owns_control=self._owns_control,
+            owns_sandbox=False,
+        )
+
+    async def get(self, sandbox_id: str) -> SandboxInfo:
+        """Return full details for a sandbox."""
+        return SandboxInfo.from_wire(
+            _mapping(await self._transport.request("GET", f"/sandboxes/{_id(sandbox_id)}"))
+        )
+
+    async def list(
+        self,
+        *,
+        template: str | None = None,
+        metadata: str | None = None,
+        states: Sequence[SandboxState | str] = (),
+        limit: int | None = None,
+        next_token: str | None = None,
+        started_after: str | None = None,
+        order: Literal["asc", "desc"] | None = None,
+    ) -> Page[SandboxInfo]:
+        """Return a filtered, paginated list of sandboxes."""
+        payload, headers = await self._transport.request_with_headers(
+            "GET",
+            "/sandboxes",
+            params=_list_params(
+                metadata, states, limit, next_token, template, started_after, order
+            ),
+        )
+        return _sandbox_page(payload, headers.get("X-Next-Token"), headers.get("X-Total-Running"))
+
+
+def _sync_control(
+    api_key: str | None,
+    api_url: str | None,
+    gateway_url: str | None,
+    request_timeout: float | None,
+    headers: Mapping[str, str] | None,
+    connect_timeout: float | None,
+) -> tuple[ConnectionConfig, SyncTransport]:
+    config = ConnectionConfig.resolve(
+        api_key=api_key,
+        api_url=api_url,
+        gateway_url=gateway_url,
+        request_timeout=request_timeout,
+        headers=headers,
+    )
+    return config, SyncTransport(
+        config.api_url,
+        headers={**config.headers, "X-API-Key": config.api_key},
+        timeout=config.control_timeout,
+        connect_timeout=connect_timeout,
+    )
+
+
+def _async_control(
+    api_key: str | None,
+    api_url: str | None,
+    gateway_url: str | None,
+    request_timeout: float | None,
+    headers: Mapping[str, str] | None,
+    connect_timeout: float | None,
+) -> tuple[ConnectionConfig, AsyncTransport]:
+    config = ConnectionConfig.resolve(
+        api_key=api_key,
+        api_url=api_url,
+        gateway_url=gateway_url,
+        request_timeout=request_timeout,
+        headers=headers,
+    )
+    return config, AsyncTransport(
+        config.api_url,
+        headers={**config.headers, "X-API-Key": config.api_key},
+        timeout=config.control_timeout,
+        connect_timeout=connect_timeout,
+    )
+
+
+def _create_body(
+    template: str,
+    timeout: int,
+    envs: Mapping[str, str] | None,
+    metadata: Mapping[str, str] | None,
+    build_id: str | None,
+    lifecycle: SandboxLifecycle | None,
+    network: Mapping[str, bool] | None = None,
+) -> dict[str, object]:
+    if not template.strip():
+        raise ValueError("template must not be blank")
+    body: dict[str, object] = {
+        "templateID": template,
+        "timeout": _checked_timeout(timeout),
+        "metadata": dict(metadata or {}),
+        "envVars": dict(envs or {}),
+    }
+    if build_id:
+        body["buildID"] = build_id
+    if lifecycle is not None:
+        if lifecycle.on_timeout not in {"kill", "pause"}:
+            raise ValueError("lifecycle.on_timeout must be 'kill' or 'pause'")
+        if lifecycle.auto_resume and lifecycle.on_timeout != "pause":
+            raise ValueError("lifecycle.auto_resume requires on_timeout='pause'")
+        body["autoPause"] = lifecycle.on_timeout == "pause"
+        body["autoResume"] = {"enabled": lifecycle.auto_resume}
+        body["lifecycle"] = {
+            "onTimeout": lifecycle.on_timeout,
+            "autoResume": lifecycle.auto_resume,
+        }
+    if network is not None:
+        if not isinstance(network, Mapping) or set(network) - {"allow_public_traffic"}:
+            raise ValueError("network only supports allow_public_traffic")
+        if "allow_public_traffic" in network and not isinstance(
+            network["allow_public_traffic"], bool
+        ):
+            raise ValueError("network.allow_public_traffic must be a boolean")
+        body["network"] = (
+            {"allowPublicTraffic": network["allow_public_traffic"]}
+            if "allow_public_traffic" in network
+            else {}
+        )
+    return body
+
+
+def _pause_body(memory: bool | None, mode: str | None) -> dict[str, bool] | None:
+    if memory is False or mode == "filesystem":
+        raise ValueError("Only full memory snapshots are supported")
+    if memory is not None and not isinstance(memory, bool):
+        raise ValueError("memory must be a boolean")
+    if mode is not None and mode != "full":
+        raise ValueError("mode must be full")
+    return {"memory": True} if memory is not None or mode is not None else None
+
+
+def _sandbox_payload(value: object) -> tuple[SandboxInfo, SandboxConnection]:
+    payload = _mapping(value)
+    info = SandboxInfo.from_wire(payload)
+    return info, SandboxConnection.from_wire(payload, info.sandbox_id)
+
+
+def _sandbox_page(value: object, next_token: str | None, total: str | None) -> Page[SandboxInfo]:
+    return Page(
+        tuple(SandboxInfo.from_wire(item) for item in _items(value)),
+        next_token or None,
+        _response_integer(total, "X-Total-Running") if total else None,
+    )
+
+
+def _list_params(
+    metadata: str | None,
+    states: Sequence[SandboxState | str],
+    limit: int | None,
+    next_token: str | None,
+    template: str | None = None,
+    started_after: str | None = None,
+    order: Literal["asc", "desc"] | None = None,
+) -> dict[str, str | int]:
+    params: dict[str, str | int] = {}
+    if template:
+        params["template"] = template
+    if metadata:
+        params["metadata"] = metadata
+    if states:
+        params["state"] = ",".join(
+            item.value if isinstance(item, SandboxState) else item for item in states
+        )
+    if limit is not None:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 1000:
+            raise ValueError("limit must be an integer between 0 and 1000 (0 means no limit)")
+        params["limit"] = limit
+    if next_token:
+        params["nextToken"] = next_token
+    if started_after:
+        params["startedAfter"] = started_after
+    if order is not None:
+        if order not in ("asc", "desc"):
+            raise ValueError("order must be asc or desc")
+        params["order"] = order
+    return params
+
+
+def _items(value: object) -> tuple[Mapping[str, Any], ...]:
+    if not isinstance(value, list | tuple):
+        raise ProtocolError("DevBox returned an invalid list response")
+    return tuple(_mapping(item) for item in value)
+
+
+def _mapping(value: object) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise ProtocolError("DevBox returned an invalid object response")
+    return value
+
+
+def _checked_timeout(timeout: int) -> int:
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not 10 <= timeout <= 86400:
+        raise ValueError("timeout must be an integer between 10 and 86400 seconds")
+    return timeout
+
+
+def _response_integer(value: str, field: str) -> int:
+    try:
+        return int(value)
+    except ValueError as error:
+        raise ProtocolError(f"DevBox response header is not an integer: {field}") from error
+
+
+def _id(value: str) -> str:
+    # Sandbox IDs are 1-128 chars of [A-Za-z0-9_-]; the whitelist keeps "." and
+    # ".." out of request paths, where URL normalization would rewrite the endpoint.
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+        raise ValueError("identifier must be 1-128 characters of [A-Za-z0-9_-]")
+    return value
+
+
+def _gateway_headers(connection: SandboxConnection) -> dict[str, str]:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", connection.connect_token):
+        raise ProtocolError("sandbox response does not provide a valid connectToken")
+    headers = {
+        "Cookie": f"relay_token={connection.connect_token}",
+        "E2B-Sandbox-Id": connection.sandbox_id,
+        "E2B-Sandbox-Port": "49983",
+    }
+    if connection.envd_access_token:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", connection.envd_access_token):
+            raise ProtocolError("sandbox response does not provide a valid envdAccessToken")
+        headers["X-Access-Token"] = connection.envd_access_token
+    return headers
+
+
+def _token_needs_refresh(connection: SandboxConnection) -> bool:
+    return (
+        connection.token_expiration is not None
+        and connection.token_expiration <= int(time.time()) + _TOKEN_REFRESH_WINDOW_SECONDS
+    )
+
+
+def _gateway_url(connection: SandboxConnection, configured_url: str | None = None) -> str:
+    if configured_url:
+        if "{tunnel_id}" in configured_url and not connection.tunnel_id:
+            raise ProtocolError("sandbox response does not provide a tunnel ID")
+        return configured_url.replace("{tunnel_id}", connection.tunnel_id).replace(
+            "{port}", "49983"
+        )
+    url = connection.domain
+    if not url:
+        raise ProtocolError("sandbox response does not provide an EnvD endpoint")
+    if url.removeprefix("https://").endswith(".sandbox.devbox.local"):
+        raise ProtocolError("Manager returned a placeholder EnvD endpoint")
+    return url

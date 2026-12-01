@@ -16,8 +16,8 @@ from typing import Any
 
 import httpx
 
-from ._version import __version__
-from .errors import ProtocolError, raise_connect_error, raise_for_response, transport_error
+from ..._version import __version__
+from ...errors import ProtocolError, raise_connect_error, raise_for_response, transport_error
 
 _CONNECT_RETRY_DELAYS = (0.1, 0.2)
 # Total wall-clock budget for the connection-retry loop: without it, three

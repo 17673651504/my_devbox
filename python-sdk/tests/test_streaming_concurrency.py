@@ -10,10 +10,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from devbox._transport import _ConnectDecoder
+from devbox.api.client._transport import _ConnectDecoder
 from devbox.errors import ProtocolError
 from devbox.models import SandboxConnection, SandboxInfo, SandboxState
-from devbox.sandbox import AsyncSandbox, Sandbox
+from devbox.sandbox_async.main import AsyncSandbox
+from devbox.sandbox_sync.main import Sandbox
 
 
 def _frame(payload: dict[str, Any], trailer: bool = False) -> bytes:
