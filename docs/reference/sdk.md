@@ -30,7 +30,7 @@
 | `sandbox.set_timeout()` / `setTimeout()` | `timeout` | 从现在起重设剩余存活秒数，可延长或缩短 |
 | `sandbox.refresh()` | `duration=300` | 保证至少剩余指定秒数，不缩短现有期限 |
 | `sandbox.pause()` | 无 | 保存状态并暂停，等待完成后返回 |
-| `sandbox.resume()` | `timeout=300`、`memory` | 恢复同一沙箱，返回 `Sandbox`；`memory=False` 冷启动 |
+| `sandbox.resume()` | `timeout=300` | 恢复同一沙箱，返回 `Sandbox` |
 | `sandbox.kill()` | 无 | 销毁沙箱并关闭本地连接；返回本次是否执行了销毁请求 |
 | `sandbox.close()` | 无 | 释放本地连接，不销毁远端沙箱 |
 
@@ -59,13 +59,12 @@ const page = await client.sandboxes.list({ template: "default", limit: 1000 });
 | `metadata` | 沙箱业务标签，字符串键值 |
 | `lifecycle` | 到期销毁或暂停，是否允许自动恢复 |
 | `network` | Python `{"allow_public_traffic": false}` / JS `{ allowPublicTraffic: false }`，要求应用端口访问携带[连接凭证](../api/sandboxes.md#application-port)；省略时允许匿名访问应用端口 |
-| `auto_pause_memory` / `autoPauseMemory` | 到期暂停的快照类型，默认 true；false 只保存文件系统（恢复时冷启动），不能与 `auto_resume` 组合 |
 
 沙箱存活时间支持 10–86400 秒。`lifecycle.on_timeout` / `onTimeout` 为 `"kill"` 或 `"pause"`；`auto_resume` / `autoResume` 仅在到期暂停时启用。运行中的 `connect(timeout=...)` 只延长、不缩短期限；恢复时从恢复成功开始计算新期限。
 
 示例与行为说明见[快速入门](../index.md#创建并使用沙箱)和[生命周期](../guide/lifecycle.md)。
 
-快照暂停支持 Python `sandbox.pause(mode="full")`、`sandbox.pause(memory=True)`，JS `sandbox.pause({ mode: "full" })`、`sandbox.pause({ memory: true })`，与无参数暂停等价；`pause(mode="filesystem")` / `pause(memory=False)` 只保存文件系统，恢复时冷启动（丢失运行中的进程，对齐 e2b）。`resume(timeout=300, memory=False)`（JS `resume({ timeout: 300, memory: false })`）与 `connect(id, memory=False)` 冷启动恢复暂停的沙箱。
+完整快照暂停支持 Python `sandbox.pause(mode="full")`、`sandbox.pause(memory=True)`，JS `sandbox.pause({ mode: "full" })`、`sandbox.pause({ memory: true })`；与无参数暂停等价。`memory=false`、`mode="filesystem"` 明确报错。
 
 ## 模板
 
@@ -165,6 +164,8 @@ Python `sandbox.envd.get_metrics()` 或 JS `await sandbox.envd.getMetrics()` 返
 | --- | --- |
 | `DEVBOX_API_KEY` | API Key，必填 |
 | `DEVBOX_API_URL` | 管理面地址，默认使用生产域名 `https://devbox.developer.myhuaweicloud.com` |
+
+API Key 的获取方式见 [API Key](../api-key.md)。
 
 Python 也可用 `api_key`、`api_url` 构造参数，JS 对应 `apiKey`、`apiUrl`。显式参数优先于环境变量。使用默认生产入口时，只需配置 API Key。沙箱连接凭证由 SDK 管理。
 

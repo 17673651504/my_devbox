@@ -12,13 +12,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// lockFile acquires an exclusive advisory lock on f, blocking until it is
-// available. The lock is released when the process exits or unlockFile runs.
+// lockFile takes an exclusive advisory flock on f, blocking until it is available.
 func lockFile(f *os.File) error {
 	return unix.Flock(int(f.Fd()), unix.LOCK_EX)
 }
 
-// unlockFile releases the lock acquired by lockFile.
 func unlockFile(f *os.File) error {
 	return unix.Flock(int(f.Fd()), unix.LOCK_UN)
 }

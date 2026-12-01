@@ -1832,7 +1832,7 @@ const file_process_proto_rawDesc = "" +
 	"\n" +
 	"SendSignal\x12\x1a.process.SendSignalRequest\x1a\x1b.process.SendSignalResponse\x12E\n" +
 	"\n" +
-	"CloseStdin\x12\x1a.process.CloseStdinRequest\x1a\x1b.process.CloseStdinResponseBNZLgithub.com/huaweicloud/devspace-devbox/cli/internal/api/grpc/process;processb\x06proto3"
+	"CloseStdin\x12\x1a.process.CloseStdinRequest\x1a\x1b.process.CloseStdinResponseBEZCgithub.com/huaweicloud/devspace-devbox/cli/api/grpc/process;processb\x06proto3"
 
 var (
 	file_process_proto_rawDescOnce sync.Once

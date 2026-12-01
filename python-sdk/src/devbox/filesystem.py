@@ -1,8 +1,5 @@
-"""File operations inside a sandbox: read/write files, list directories,
-watch changes and upload/download.
-
-Exposed as :attr:`Sandbox.files` / :attr:`AsyncSandbox.files`; paths must be
-absolute.
+"""File operations inside a sandbox: read and write files, list directories,
+watch changes, and upload or download. All paths must be absolute.
 """
 
 from __future__ import annotations
@@ -43,7 +40,6 @@ class Filesystem:
         return self._transport().request_bytes("GET", "/files", params={"path": _path(path)})
 
     def read(self, path: str, *, encoding: str = "utf-8") -> str:
-        """Read and decode a remote text file."""
         return self.read_bytes(path).decode(encoding)
 
     def write(
@@ -71,7 +67,6 @@ class Filesystem:
         return tuple(self.write(path, data, encoding=encoding) for path, data in files.items())
 
     def list(self, path: str, *, depth: int = 1) -> tuple[FileInfo, ...]:
-        """List entries below a remote directory."""
         if depth < 1:
             raise ValueError("depth must be positive")
         payload = self._transport().connect_unary(
@@ -85,7 +80,6 @@ class Filesystem:
         return FileInfo.from_wire(_entry(payload))
 
     def exists(self, path: str) -> bool:
-        """Return whether a remote path exists."""
         try:
             self.stat(path)
             return True
@@ -93,18 +87,15 @@ class Filesystem:
             return False
 
     def make_dir(self, path: str) -> None:
-        """Create a remote directory."""
         self._transport().connect_unary(f"{_FILESYSTEM}/MakeDir", {"path": _path(path)})
 
     def move(self, source: str, destination: str) -> None:
-        """Move or rename a remote path."""
         self._transport().connect_unary(
             f"{_FILESYSTEM}/Move",
             {"source": _path(source), "destination": _path(destination)},
         )
 
     def remove(self, path: str) -> None:
-        """Remove a remote file or directory."""
         self._transport().connect_unary(f"{_FILESYSTEM}/Remove", {"path": _path(path)})
 
     def upload(self, local_path: str | Path, remote_path: str) -> FileInfo:
@@ -127,9 +118,8 @@ class Filesystem:
         return FileInfo.from_wire(_first_item(payload))
 
     def download(self, remote_path: str, local_path: str | Path) -> Path:
-        """Download one sandbox file to the local machine via a chunked
-        stream and an atomic rename: an interrupted transfer leaves the
-        previous file intact and cleans up the temporary one."""
+        """Download via a chunked stream and an atomic rename, so an interrupted
+        transfer leaves the previous file intact and cleans up the temporary one."""
         destination = Path(local_path)
         temp = destination.with_name(f".{destination.name}.{uuid4().hex[:8]}.tmp")
         try:
@@ -179,7 +169,6 @@ class AsyncFilesystem:
         return await transport.request_bytes("GET", "/files", params={"path": _path(path)})
 
     async def read(self, path: str, *, encoding: str = "utf-8") -> str:
-        """Read and decode a remote text file."""
         return (await self.read_bytes(path)).decode(encoding)
 
     async def write(
@@ -211,7 +200,6 @@ class AsyncFilesystem:
         return tuple(result)
 
     async def list(self, path: str, *, depth: int = 1) -> tuple[FileInfo, ...]:
-        """List entries below a remote directory."""
         if depth < 1:
             raise ValueError("depth must be positive")
         transport = await self._transport()
@@ -227,7 +215,6 @@ class AsyncFilesystem:
         return FileInfo.from_wire(_entry(payload))
 
     async def exists(self, path: str) -> bool:
-        """Return whether a remote path exists."""
         try:
             await self.stat(path)
             return True
@@ -235,12 +222,10 @@ class AsyncFilesystem:
             return False
 
     async def make_dir(self, path: str) -> None:
-        """Create a remote directory."""
         transport = await self._transport()
         await transport.connect_unary(f"{_FILESYSTEM}/MakeDir", {"path": _path(path)})
 
     async def move(self, source: str, destination: str) -> None:
-        """Move or rename a remote path."""
         transport = await self._transport()
         await transport.connect_unary(
             f"{_FILESYSTEM}/Move",
@@ -248,7 +233,6 @@ class AsyncFilesystem:
         )
 
     async def remove(self, path: str) -> None:
-        """Remove a remote file or directory."""
         transport = await self._transport()
         await transport.connect_unary(f"{_FILESYSTEM}/Remove", {"path": _path(path)})
 
@@ -272,9 +256,8 @@ class AsyncFilesystem:
         return FileInfo.from_wire(_first_item(payload))
 
     async def download(self, remote_path: str, local_path: str | Path) -> Path:
-        """Download one sandbox file to the local machine via a chunked
-        stream and an atomic rename: an interrupted transfer leaves the
-        previous file intact and cleans up the temporary one."""
+        """Download via a chunked stream and an atomic rename, so an interrupted
+        transfer leaves the previous file intact and cleans up the temporary one."""
         destination = Path(local_path)
         temp = destination.with_name(f".{destination.name}.{uuid4().hex[:8]}.tmp")
         try:

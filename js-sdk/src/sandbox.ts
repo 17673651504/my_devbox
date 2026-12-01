@@ -21,12 +21,10 @@ import {
 import {
   type Page,
   parseConnection,
-  parseMetrics,
   parseSandboxInfo,
   type SandboxConnection,
   type SandboxInfo,
   type SandboxLifecycle,
-  type SandboxMetrics,
   SandboxState,
 } from './models.js';
 import { Pty } from './pty.js';
@@ -35,7 +33,6 @@ const TOKEN_REFRESH_WINDOW_SECONDS = 300;
 const CONNECT_TOKEN_REFRESHED_HEADER = 'X-Devbox-Connect-Token-Refreshed';
 const CONNECT_TOKEN_EXPIRATION_HEADER = 'X-Devbox-Connect-Token-Expiration';
 
-/** Options for {@link Sandboxes.create}. */
 export interface CreateSandboxOptions {
   timeout?: number;
   envs?: Readonly<Record<string, string>>;
@@ -43,27 +40,17 @@ export interface CreateSandboxOptions {
   buildId?: string;
   lifecycle?: SandboxLifecycle;
   network?: { allowPublicTraffic?: boolean };
-  /** Aligned with e2b: the snapshot kind taken when the sandbox auto-pauses
-   * on timeout. false persists only the filesystem (resume cold-boots) and
-   * cannot be combined with lifecycle.autoResume. */
-  autoPauseMemory?: boolean;
 }
 
-/** Options for {@link Sandboxes.connect}. */
 export interface ConnectSandboxOptions {
   timeout?: number;
-  /** Aligned with e2b: false cold-boots from the filesystem snapshot instead
-   * of restoring the memory snapshot; running processes are lost. */
-  memory?: boolean;
 }
 
-/** Options for {@link Sandbox.pause}. */
 export interface PauseSandboxOptions {
   memory?: boolean;
   mode?: 'full' | 'filesystem';
 }
 
-/** Options for {@link Sandboxes.list}. */
 export interface ListSandboxesOptions {
   template?: string;
   metadata?: string;
@@ -83,9 +70,8 @@ export interface SandboxContext {
 }
 
 /**
- * Sandbox operations against the Manager API. Accessed via
- * {@link DevBox.sandboxes}. Each create/connect returns a ready-to-use
- * {@link Sandbox} handle with a live envd connection.
+ * Sandbox operations against the Manager API; create/connect return a
+ * {@link Sandbox} handle with a live envd connection; reached via {@link DevBox.sandboxes}.
  */
 export class Sandboxes {
   readonly #transport: Transport;
@@ -96,10 +82,7 @@ export class Sandboxes {
     this.#context = context;
   }
 
-  /**
-   * Creates a sandbox from a template (default "default") and returns its
-   * handle with a live envd connection.
-   */
+  /** Creates a sandbox from a template (default "default") with a live envd connection. */
   async create(template = 'default', options: CreateSandboxOptions = {}): Promise<Sandbox> {
     const payload = await this.#transport.request('POST', '/sandboxes', {
       json: createBody(template, options),
@@ -108,32 +91,25 @@ export class Sandboxes {
     return Sandbox.fromConnection(this.#transport, info, connection, this.#context);
   }
 
-  /**
-   * Connects to an existing sandbox (auto-resuming it when paused) and
-   * returns its handle with fresh credentials.
-   */
+  /** Connects to an existing sandbox (auto-resuming it when paused) with fresh credentials. */
   async connect(sandboxId: string, options: ConnectSandboxOptions = {}): Promise<Sandbox> {
-    const body: WireObject = { timeout: checkedTimeout(options.timeout ?? 300) };
-    if (options.memory !== undefined) {
-      body.memory = options.memory;
-    }
     const payload = await this.#transport.request(
       'POST',
       `/sandboxes/${identifier(sandboxId)}/connect`,
-      { json: body },
+      {
+        json: { timeout: checkedTimeout(options.timeout ?? 300) },
+      },
     );
     const [info, connection] = sandboxPayload(payload);
     return Sandbox.fromConnection(this.#transport, info, connection, this.#context);
   }
 
-  /** Returns full details for a sandbox. */
   async get(sandboxId: string): Promise<SandboxInfo> {
     return parseSandboxInfo(
       objectValue(await this.#transport.request('GET', `/sandboxes/${identifier(sandboxId)}`)),
     );
   }
 
-  /** Returns a filtered, paginated list of sandboxes. */
   async list(options: ListSandboxesOptions = {}): Promise<Page<SandboxInfo>> {
     const params: Record<string, string | number> = {};
     if (options.template) {
@@ -173,33 +149,11 @@ export class Sandboxes {
       total: total ? responseInteger(total, 'X-Total-Running') : undefined,
     };
   }
-
-  /**
-   * Returns the latest metrics sample for 1-100 sandboxes in one request
-   * (Manager queries the collected time series; a sandbox never sampled
-   * is simply absent from the result).
-   */
-  async metrics(sandboxIds: readonly string[]): Promise<Record<string, SandboxMetrics>> {
-    const ids = [...new Set(sandboxIds.filter(Boolean))];
-    if (ids.length < 1 || ids.length > 100)
-      throw new RangeError("sandboxIds must contain between 1 and 100 unique IDs");
-    const payload = objectValue(
-      await this.#transport.request("GET", "/sandboxes/metrics", {
-        params: { sandbox_ids: ids.join(",") },
-      }),
-    );
-    const values = objectValue(payload.sandboxes ?? {});
-    return Object.fromEntries(
-      Object.entries(values).map(([id, value]) => [id, parseMetrics(objectValue(value))]),
-    );
-  }
 }
 
 /**
  * Handle of a single sandbox: cached info, connection credentials and the
- * data-plane namespaces (commands, files, pty, git, envd). Created by
- * {@link Sandboxes.create}/{@link Sandboxes.connect} or the static
- * {@link Sandbox.create}/{@link Sandbox.connect} shortcuts.
+ * data-plane namespaces; created by {@link Sandboxes} or the static shortcuts.
  */
 export class Sandbox {
   readonly commands: Commands;
@@ -216,8 +170,7 @@ export class Sandbox {
   // refreshes so parallel requests share one Manager call.
   #refreshInFlight?: Promise<void>;
   // Terminal-state flags: a closed or killed handle no longer owns its
-  // transports, so data-plane and lifecycle entry points refuse to run
-  // (and never silently rebuild a transport with a fresh Agent).
+  // transports, so entry points refuse to run instead of rebuilding them.
   #closed = false;
   #killed = false;
 
@@ -249,8 +202,8 @@ export class Sandbox {
   }
 
   /**
-   * Shortcut that creates a sandbox with its own control transport; pass
-   * {@link DevBoxOptions} (eg. `apiKey`) alongside {@link CreateSandboxOptions}.
+   * Shortcut that creates a sandbox with its own control transport; accepts
+   * `apiKey` alongside {@link CreateSandboxOptions}.
    */
   static async create(
     template = 'default',
@@ -271,9 +224,8 @@ export class Sandbox {
   }
 
   /**
-   * Shortcut that connects to an existing sandbox with its own control
-   * transport; pass {@link DevBoxOptions} (eg. `apiKey`) alongside
-   * {@link ConnectSandboxOptions}.
+   * Shortcut that connects with its own control transport; accepts `apiKey`
+   * alongside {@link ConnectSandboxOptions}.
    */
   static async connect(
     sandboxId: string,
@@ -284,7 +236,6 @@ export class Sandbox {
     try {
       return await new Sandboxes(transport, contextFrom(config, true)).connect(sandboxId, {
         timeout: options.timeout,
-        memory: options.memory,
       });
     } catch (error) {
       await transport.close();
@@ -292,7 +243,6 @@ export class Sandbox {
     }
   }
 
-  /** The sandbox ID of this handle. */
   get sandboxId(): string {
     return this.#info.sandboxId;
   }
@@ -314,31 +264,6 @@ export class Sandbox {
       objectValue(await this.#control.request('GET', `/sandboxes/${identifier(this.sandboxId)}`)),
     );
     return this.#info;
-  }
-
-  /**
-   * Returns the historical metrics series of this sandbox, collected by the
-   * platform every 5s. Both bounds are optional (Unix seconds or Date);
-   * omitting `end` defaults to "now".
-   */
-  /** Returns the historical metrics series collected every 5 seconds.
-   *
-   * Both bounds are optional (Unix seconds or Date), aligned with e2b;
-   * omitting them returns the full collected series. */
-  async getMetrics(options: { start?: number | Date; end?: number | Date } = {}): Promise<SandboxMetrics[]> {
-    const params: Record<string, number> = {};
-    if (options.start !== undefined) {
-      params.start = metricsTimestamp(options.start);
-    }
-    if (options.end !== undefined) {
-      params.end = metricsTimestamp(options.end);
-    }
-    const payload = await this.#control.request(
-      "GET",
-      `/sandboxes/${identifier(this.sandboxId)}/metrics`,
-      Object.keys(params).length > 0 ? { params } : {},
-    );
-    return objectItems(payload).map(parseMetrics);
   }
 
   /** Reports whether the sandbox is running; false when it no longer exists. */
@@ -373,26 +298,19 @@ export class Sandbox {
   /** Save memory and disk. Paused sandbox records do not expire in Manager. */
   async pause(options: PauseSandboxOptions = {}): Promise<void> {
     this.#ensureUsable();
-    // Aligned with e2b: memory=false (or mode='filesystem') persists only the
-    // filesystem; the sandbox cold-boots from disk on resume.
-    if (options.mode !== undefined && options.mode !== 'full' && options.mode !== 'filesystem') {
-      throw new RangeError('mode must be full or filesystem');
+    if (options.memory === false || options.mode === 'filesystem') {
+      throw new RangeError('Only full memory snapshots are supported');
     }
-    if (options.memory === false && options.mode === 'full') {
-      throw new RangeError("memory=false requires mode='filesystem'");
+    if (options.memory !== undefined && typeof options.memory !== 'boolean') {
+      throw new TypeError('memory must be a boolean');
     }
-    const body: WireObject = {};
-    if (options.memory !== undefined) {
-      body.memory = options.memory;
+    if (options.mode !== undefined && options.mode !== 'full') {
+      throw new RangeError('mode must be full');
     }
-    if (options.mode !== undefined) {
-      body.mode = options.mode;
-    }
-    await this.#control.request(
-      'POST',
-      `/sandboxes/${identifier(this.sandboxId)}/pause`,
-      Object.keys(body).length > 0 ? { json: body } : {},
-    );
+    await this.#control.request('POST', `/sandboxes/${identifier(this.sandboxId)}/pause`, {
+      json:
+        options.memory !== undefined || options.mode !== undefined ? { memory: true } : undefined,
+    });
     this.#info = { ...this.#info, state: SandboxState.Paused };
     await this.#closeGateway();
   }
@@ -400,14 +318,12 @@ export class Sandbox {
   /** Resume this sandbox and replace the handle's previous connect token. */
   async resume(options: ConnectSandboxOptions = {}): Promise<this> {
     this.#ensureUsable();
-    const body: WireObject = { timeout: checkedTimeout(options.timeout ?? 300) };
-    if (options.memory !== undefined) {
-      body.memory = options.memory;
-    }
     const payload = await this.#control.request(
       'POST',
       `/sandboxes/${identifier(this.sandboxId)}/resume`,
-      { json: body },
+      {
+        json: { timeout: checkedTimeout(options.timeout ?? 300) },
+      },
     );
     const [info, connection] = sandboxPayload(payload);
     await this.#closeGateway();
@@ -417,9 +333,8 @@ export class Sandbox {
   }
 
   /**
-   * Kills the sandbox. Returns false (instead of throwing) when the sandbox
-   * was already gone; closes the gateway transport either way. A gateway
-   * close failure never overrides the kill result.
+   * Kills the sandbox. Returns false (instead of throwing) when it was already
+   * gone; a gateway close failure never overrides the DELETE outcome.
    */
   async kill(): Promise<boolean> {
     if (this.#killed) {
@@ -441,9 +356,8 @@ export class Sandbox {
       this.#info = { ...this.#info, state: SandboxState.Stopped };
       return false;
     } finally {
-      // Best-effort local teardown: a close failure must not override
-      // kill()'s boolean return or mask the DELETE outcome, and the sandbox
-      // is gone either way.
+      // Best-effort local teardown: a close failure must not override the
+      // kill() return or mask the DELETE outcome.
       try {
         await this.#closeGateway();
       } catch {
@@ -456,9 +370,8 @@ export class Sandbox {
   }
 
   /**
-   * Releases the resources of this handle (gateway transport and, when the
-   * handle owns it, the control transport). Does not stop the sandbox. The
-   * handle is terminal afterwards: data-plane access throws.
+   * Releases this handle's transports (the control one only when the handle
+   * owns it); does not stop the sandbox, and the handle is terminal afterwards.
    */
   async close(): Promise<void> {
     if (this.#closed) {
@@ -472,10 +385,8 @@ export class Sandbox {
   }
 
   /**
-   * Guards the handle's entry points: a closed or killed handle no longer
-   * owns its transports, and silently rebuilding them (fresh Agent
-   * included) would leak connections and keep data-plane traffic flowing
-   * after the caller believes the handle is dead.
+   * Guards entry points: a closed or killed handle no longer owns its
+   * transports, and rebuilding them would leak connections.
    */
   #ensureUsable(): void {
     if (this.#killed) {
@@ -624,17 +535,6 @@ function createBody(template: string, options: CreateSandboxOptions): WireObject
   if (options.buildId) {
     body.buildID = options.buildId;
   }
-  if (options.autoPauseMemory !== undefined) {
-    // Aligned with e2b: false persists only the filesystem and cannot be
-    // combined with autoResume.
-    if (
-      options.autoPauseMemory === false &&
-      options.lifecycle?.autoResume
-    ) {
-      throw new RangeError('autoPauseMemory=false cannot be combined with lifecycle.autoResume');
-    }
-    body.autoPauseMemory = options.autoPauseMemory;
-  }
   if (options.network !== undefined) {
     const network = options.network;
     if (!network || typeof network !== 'object' || Array.isArray(network)) {
@@ -683,16 +583,6 @@ function responseInteger(value: string, field: string): number {
     throw new ProtocolError(`DevBox response header is not an integer: ${field}`);
   }
   return parsed;
-}
-
-function metricsTimestamp(value: number | Date): number {
-  if (value instanceof Date) {
-    const ms = value.getTime();
-    if (!Number.isFinite(ms)) throw new TypeError("metrics timestamp is an invalid Date");
-    return Math.floor(ms / 1000);
-  }
-  if (!Number.isFinite(value)) throw new TypeError("metrics timestamp must be a number or Date");
-  return Math.floor(value);
 }
 
 export { contextFrom, controlTransport };

@@ -200,8 +200,7 @@ def _transport(
 @pytest.mark.parametrize("read_timeout", [None, 60])
 def test_stream_preserves_connection_timeout(read_timeout: float | None) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        # The connect phase fails fast (httpx default 5s) while the other
-        # phases keep the caller's timeout budget.
+        # Connect fails fast (httpx default 5s); other phases keep the caller's budget.
         assert request.extensions["timeout"] == {
             "connect": 5.0,
             "read": read_timeout,

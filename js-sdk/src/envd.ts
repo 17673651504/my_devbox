@@ -9,8 +9,8 @@ import { type EnvdHealth, type EnvdMetrics, parseEnvdMetrics } from './models.js
 type TransportProvider = () => Promise<Transport>;
 
 /**
- * Data-plane access to the sandbox-local envd service: metrics, environment
- * variables and health. Accessed via {@link Sandbox.envd}.
+ * Data-plane access to the sandbox-local envd service (metrics, envs and
+ * health), accessed via {@link Sandbox.envd}.
  */
 export class Envd {
   readonly #transport: TransportProvider;

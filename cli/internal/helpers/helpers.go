@@ -1,6 +1,4 @@
-// Package helpers provides shared command-line utilities: input validation,
-// POSIX shell quoting, stdin detection and sandbox terminal/exec session
-// helpers, kept free of cobra command wiring.
+// Package helpers provides shared CLI utilities: validation, shell quoting, stdin and sessions.
 package helpers
 
 import (
@@ -19,15 +17,14 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/huaweicloud/devspace-devbox/cli/internal/api/grpc/process"
-	"github.com/huaweicloud/devspace-devbox/cli/internal/api/rest/manager"
+	"github.com/huaweicloud/devspace-devbox/cli/api/grpc/process"
+	"github.com/huaweicloud/devspace-devbox/cli/api/rest/manager"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/client"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/i18n"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/terminal"
 )
 
-// ValidateTimeoutSeconds validates the timeout/duration input: the valid range is 10-86400 seconds,
-// an explicit 0 is invalid (not conflated with omission).
+// ValidateTimeoutSeconds accepts 10-86400 seconds; an explicit 0 is invalid, not "unset".
 func ValidateTimeoutSeconds(v int32) error {
 	if v < 10 || v > 86400 {
 		return fmt.Errorf(i18n.T(i18n.Msg.Sandbox.InvalidTimeout), v)
@@ -35,7 +32,6 @@ func ValidateTimeoutSeconds(v int32) error {
 	return nil
 }
 
-// ValidateSandboxID validates the sandboxID input: lowercase letters, digits and hyphens, 36 characters.
 func ValidateSandboxID(s string) error {
 	if len(s) != 36 {
 		return fmt.Errorf(i18n.T(i18n.Msg.Sandbox.InvalidSandboxID), s)
@@ -48,8 +44,6 @@ func ValidateSandboxID(s string) error {
 	return nil
 }
 
-// ValidateTemplateID validates the templateID input: lowercase letters, digits and hyphens,
-// at most 64 characters, and must not be empty.
 func ValidateTemplateID(s string) error {
 	if s == "" || len(s) > 64 {
 		return fmt.Errorf(i18n.T(i18n.Msg.Sandbox.InvalidTemplateID), s)
@@ -62,7 +56,6 @@ func ValidateTemplateID(s string) error {
 	return nil
 }
 
-// ParseStates parses the repeatable --state values and validates them.
 func ParseStates(values []string) ([]manager.SandboxState, error) {
 	states := make([]manager.SandboxState, 0, len(values))
 	for _, s := range values {
@@ -75,8 +68,7 @@ func ParseStates(values []string) ([]manager.SandboxState, error) {
 	return states, nil
 }
 
-// ParseKV parses repeated key=value arguments into a map; split on the first "=",
-// the value may contain further "=" characters.
+// ParseKV splits on the first "=", so the value may contain further "=" characters.
 func ParseKV(pairs []string) (map[string]string, error) {
 	if len(pairs) == 0 {
 		return nil, nil
@@ -92,7 +84,6 @@ func ParseKV(pairs []string) (map[string]string, error) {
 	return out, nil
 }
 
-// ParseMetadata parses the --metadata argument; empty returns nil.
 func ParseMetadata(pairs []string) (*map[string]string, error) {
 	m, err := ParseKV(pairs)
 	if err != nil {
@@ -104,7 +95,6 @@ func ParseMetadata(pairs []string) (*map[string]string, error) {
 	return &m, nil
 }
 
-// StrFromPtr converts a nullable string to a display value.
 func StrFromPtr(s *string) string {
 	if s == nil {
 		return ""
@@ -112,9 +102,7 @@ func StrFromPtr(s *string) string {
 	return *s
 }
 
-// SandboxJSON renders the sandbox as a JSON-ready map with the sensitive
-// fields (connectToken, tokenExpiration) removed, so `info -f json` never
-// leaks credentials.
+// SandboxJSON renders the sandbox as JSON without credentials (connectToken, tokenExpiration).
 func SandboxJSON(sb *manager.Sandbox) map[string]any {
 	data, err := json.Marshal(sb)
 	if err != nil {
@@ -129,10 +117,10 @@ func SandboxJSON(sb *manager.Sandbox) map[string]any {
 	return m
 }
 
-// unsafeShellChar matches the characters that need shell quoting (aligned with e2b's UNSAFE_SHELL_CHAR).
+// unsafeShellChar matches characters needing shell quoting (e2b's UNSAFE_SHELL_CHAR).
 var unsafeShellChar = regexp.MustCompile(`[^\w@%+=:,./-]`)
 
-// ShellQuote quotes a single argument per POSIX rules.
+// ShellQuote quotes one argument per POSIX rules.
 func ShellQuote(s string) string {
 	if s == "" {
 		return "''"
@@ -143,8 +131,7 @@ func ShellQuote(s string) string {
 	return s
 }
 
-// PipedStdin reports whether the local stdin is a pipe/FIFO/socket/redirected file (aligned with e2b's
-// isPipedStdin); an interactive terminal (character device) returns false.
+// PipedStdin reports whether stdin is a pipe, socket or redirected file, not a terminal.
 func PipedStdin() bool {
 	info, err := os.Stdin.Stat()
 	if err != nil {
@@ -156,8 +143,7 @@ func PipedStdin() bool {
 	return info.Mode()&(os.ModeNamedPipe|os.ModeSocket) != 0 || info.Mode().IsRegular()
 }
 
-// BuildRemoteCommand assembles the remote command (aligned with e2b's buildCommand): a single argument is used
-// as-is; multiple arguments are shell-quoted per POSIX rules and joined, ultimately executed via /bin/bash -c.
+// BuildRemoteCommand joins args for /bin/bash -c, POSIX-quoting all but a single argument.
 func BuildRemoteCommand(args []string) (string, error) {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
@@ -175,16 +161,11 @@ func BuildRemoteCommand(args []string) (string, error) {
 	return strings.Join(quoted, " "), nil
 }
 
-// MissingDomainError returns the localized error for a connect response that
-// carries no sandbox domain.
 func MissingDomainError() error {
 	return fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.MissingDomain))
 }
 
-// TerminalSessionOptions bundles the parameters of one interactive terminal
-// session: the sandbox connection info plus the per-session working directory,
-// user and environment. A nil Probe skips stream-failure arbitration (see
-// translateSessionError).
+// TerminalSessionOptions bundles one terminal session: connection info plus cwd, user, envs.
 type TerminalSessionOptions struct {
 	Sandbox *manager.Sandbox
 	Cwd     string
@@ -193,13 +174,7 @@ type TerminalSessionOptions struct {
 	Probe   SandboxProbe
 }
 
-// RunTerminalSession validates the connection info from the sandbox response
-// and opens the interactive terminal, printing the connecting/closing notices
-// to msgs. The raw session I/O flows through in/out (typically os.Stdin and
-// os.Stdout). A non-empty opts.User opens the terminal as that sandbox user.
-// When the session stream fails mid-flight, opts.Probe arbitrates the sandbox
-// state so a TTL-expired/destroyed sandbox yields a friendly notice instead of
-// a raw connect protocol error (mirrors e2b's health-check arbitration).
+// RunTerminalSession opens the terminal for opts.Sandbox; a nil opts.Probe skips arbitration.
 func RunTerminalSession(ctx context.Context, msgs io.Writer, in, out *os.File, opts TerminalSessionOptions) error {
 	sb := opts.Sandbox
 	if sb == nil || sb.Domain == nil || *sb.Domain == "" {
@@ -229,21 +204,10 @@ func RunTerminalSession(ctx context.Context, msgs io.Writer, in, out *os.File, o
 	return nil
 }
 
-// SandboxProbe queries the Manager for a sandbox's current state by ID. It is
-// used to arbitrate transport-level stream failures, mirroring e2b's SDK which
-// follows a failed envd request with a health probe: whether the sandbox is
-// gone can only be told by asking the Manager.
+// SandboxProbe queries the Manager for a sandbox's state to arbitrate stream failures.
 type SandboxProbe func(ctx context.Context, sandboxID string) (*manager.Sandbox, error)
 
-// translateSessionError arbitrates a failed terminal/exec session. When the
-// sandbox is destroyed mid-session (TTL expiry or a kill), the gateway cuts
-// the stream and the connect client surfaces a meaningless transport error
-// (e.g. "protocol error: promised ... bytes in enveloped message"). Probing
-// the Manager translates that into a friendly notice and a clean session end:
-// NotFound means the sandbox was destroyed, a paused state means it was
-// auto-paused on timeout; any other outcome (sandbox still running, probe
-// failed) keeps the original error. A normal remote exit (*ExitCodeError) is
-// never translated.
+// translateSessionError turns a cut stream into a notice when the sandbox is gone or paused.
 func translateSessionError(ctx context.Context, msgs io.Writer, sandboxID string, err error, probe SandboxProbe) error {
 	if err == nil || probe == nil {
 		return err
@@ -268,17 +232,10 @@ func translateSessionError(ctx context.Context, msgs io.Writer, sandboxID string
 	return err
 }
 
-// execUnknownExitCode is the exit code used when the remote command's result
-// is unknown: the sandbox left the session (destroyed or paused) or the
-// stream ended without an end event. Dedicated so scripts can tell "result
-// unknown" (125) apart from a real remote exit code.
+// execUnknownExitCode marks an unobservable remote result, distinct from any real exit code.
 const execUnknownExitCode = 125
 
-// translateExecError wraps translateSessionError for exec paths. The
-// interactive terminal may converge a mid-flight sandbox loss to a clean
-// session end (exit 0); exec must not: the remote command never completed,
-// so the friendly-notice paths surface the dedicated unknown-result exit
-// code instead, after the notice has been printed.
+// translateExecError is translateSessionError for exec, which must not converge to exit 0.
 func translateExecError(ctx context.Context, msgs io.Writer, sandboxID string, err error, probe SandboxProbe) error {
 	translated := translateSessionError(ctx, msgs, sandboxID, err, probe)
 	if translated == nil && err != nil {
@@ -288,21 +245,16 @@ func translateExecError(ctx context.Context, msgs io.Writer, sandboxID string, e
 	return translated
 }
 
-// ExitCodeError carries a process exit code up to main so that remote exit
-// codes survive without os.Exit (which would skip deferred cleanup). It is
-// not printed to the user.
+// ExitCodeError carries an exit code to main without os.Exit; it is not printed to users.
 type ExitCodeError struct {
 	ExitCode int
 }
 
-// Error implements the error interface.
 func (e *ExitCodeError) Error() string {
 	return fmt.Sprintf("exit status %d", e.ExitCode)
 }
 
-// ExecOptions bundles the I/O and arbitration parameters of one exec session:
-// where remote output goes, whether stdin is piped, and how to arbitrate a
-// mid-flight stream failure (see translateSessionError).
+// ExecOptions bundles one exec session: output writers, piped stdin and stream arbitration.
 type ExecOptions struct {
 	Stdout    io.Writer
 	Stderr    io.Writer
@@ -311,10 +263,7 @@ type ExecOptions struct {
 	Probe     SandboxProbe
 }
 
-// execEventHandler processes one process event for the foreground exec: on
-// the first start frame it starts the signal/stdin forwarders, output frames
-// are forwarded and the final exit code is captured. ended reports whether
-// the event carried the process exit.
+// execEventHandler handles one event: start spawns forwarders, data is forwarded, end exits.
 func execEventHandler(
 	ctx context.Context, pc *client.ProcessClient, body *process.ProcessEvent, started *bool, opts ExecOptions,
 ) (int32, bool) {
@@ -341,9 +290,7 @@ func execEventHandler(
 	return 0, false
 }
 
-// ExecForeground runs in the foreground: forwards the remote stdout/stderr locally, waits for the process to exit
-// and returns the remote exit code as the local exit code. A mid-flight stream
-// failure is arbitrated via opts.Probe (see translateSessionError).
+// ExecForeground forwards output, waits for exit and returns the remote exit code as local.
 func ExecForeground(ctx context.Context, pc *client.ProcessClient, stream *connect.ServerStreamForClient[process.StartResponse], opts ExecOptions) error {
 	defer func() { _ = stream.Close() }()
 
@@ -364,17 +311,14 @@ func ExecForeground(ctx context.Context, pc *client.ProcessClient, stream *conne
 		return translateExecError(ctx, opts.Stderr, opts.SandboxID, err, opts.Probe)
 	}
 	if !ended {
-		// The stream closed without an end event: the exit code is unknown.
-		// Fail loudly (125 + stderr notice) instead of a silent exit 1.
+		// No end event: the exit code is unknown, so fail loudly instead of a silent exit 1.
 		_, _ = fmt.Fprintf(opts.Stderr, i18n.T(i18n.Msg.Sandbox.ExecNoEndEvent)+"\n", execUnknownExitCode)
 		return &ExitCodeError{ExitCode: execUnknownExitCode}
 	}
 	return &ExitCodeError{ExitCode: int(exitCode)}
 }
 
-// ExecBackground runs in the background: waits for the first start event to get the PID, forwards piped input (if any),
-// prints the PID and exits immediately; the remote process keeps running. A mid-flight
-// stream failure is arbitrated via opts.Probe (see translateSessionError).
+// ExecBackground waits for the PID, forwards piped input, prints the PID and returns.
 func ExecBackground(ctx context.Context, pc *client.ProcessClient, stream *connect.ServerStreamForClient[process.StartResponse], opts ExecOptions) error {
 	var pid uint32
 	for stream.Receive() {
@@ -401,8 +345,7 @@ func ExecBackground(ctx context.Context, pc *client.ProcessClient, stream *conne
 	return nil
 }
 
-// startSignalForwarder forwards local SIGINT/SIGTERM as a remote SIGKILL (aligned with e2b):
-// after the remote process is terminated the event stream receives an end event and the local side exits accordingly.
+// startSignalForwarder maps local SIGINT/SIGTERM to a remote SIGKILL, ending the stream.
 func startSignalForwarder(ctx context.Context, pc *client.ProcessClient, pid uint32) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
@@ -418,9 +361,7 @@ func startSignalForwarder(ctx context.Context, pc *client.ProcessClient, pid uin
 	}()
 }
 
-// streamLocalStdin forwards the local piped stdin to the remote process stdin in 64KB chunks,
-// sending CloseStdin after EOF (aligned with e2b's sendStdin). Errors are reported
-// on stderr; a not-found remote process only gets the dedicated exit hint.
+// streamLocalStdin forwards piped stdin in 64KB chunks and sends CloseStdin after EOF.
 func streamLocalStdin(ctx context.Context, pc *client.ProcessClient, pid uint32) {
 	buf := make([]byte, 64*1024)
 	for {
@@ -437,9 +378,7 @@ func streamLocalStdin(ctx context.Context, pc *client.ProcessClient, pid uint32)
 	}
 }
 
-// sendStdinChunk forwards one stdin chunk to the remote process, reporting a
-// failure on stderr; it returns false when forwarding must stop (the remote
-// process is gone or the send failed for another reason).
+// sendStdinChunk forwards one chunk; false means forwarding must stop (process gone or failed).
 func sendStdinChunk(ctx context.Context, pc *client.ProcessClient, pid uint32, chunk []byte) bool {
 	err := pc.SendInput(ctx, pid, chunk)
 	if err == nil {
@@ -453,7 +392,6 @@ func sendStdinChunk(ctx context.Context, pc *client.ProcessClient, pid uint32, c
 	return false
 }
 
-// writeProcessEventOutput writes the remote output frames to the local stdout/stderr.
 func writeProcessEventOutput(data *process.ProcessEvent_DataEvent, stdout, stderr io.Writer) {
 	if data == nil {
 		return

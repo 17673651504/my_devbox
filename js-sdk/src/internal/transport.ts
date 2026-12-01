@@ -334,9 +334,8 @@ export class ConnectDecoder {
       const flags = this.#buffer[0] ?? 0;
       const size = new DataView(this.#buffer.buffer, this.#buffer.byteOffset + 1, 4).getUint32(0);
       if (size > MAX_FRAME_BYTES) {
-        // A larger advertised size would make the decoder buffer indefinitely
-        // (up to 4 GiB per the u32 header) before a single frame completes;
-        // treat it as a broken or hostile EnvD instead.
+        // A larger advertised size would buffer up to 4 GiB before one frame
+        // completes; treat it as a broken or hostile EnvD.
         throw new ProtocolError(
           `EnvD frame size ${size} exceeds the ${MAX_FRAME_BYTES}-byte limit`,
         );
@@ -426,10 +425,8 @@ async function raiseForResponse(response: FetchResponse): Promise<never> {
   throw new ErrorType(message, options);
 }
 
-// Lookup by Map.get, not a plain object literal: an object indexed with a
-// server-controlled code inherits Object.prototype properties ("constructor",
-// "toString", ...), which corrupts the error mapping and loses the original
-// Connect error.
+// Map.get, not an object literal: a server-controlled code would otherwise
+// inherit Object.prototype members and corrupt the error mapping.
 const CONNECT_ERROR_TYPES = new Map<string, [number, typeof DevBoxError]>([
   ['invalid_argument', [400, ValidationError]],
   ['out_of_range', [400, ValidationError]],

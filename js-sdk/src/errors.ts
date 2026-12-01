@@ -9,7 +9,6 @@ export interface ErrorDetail {
   target?: string;
 }
 
-/** Options accepted by every {@link DevBoxError} constructor. */
 export interface DevBoxErrorOptions {
   code?: string;
   statusCode?: number;

@@ -17,7 +17,6 @@ func init() {
 	}
 }
 
-// commonMessages returns the localized strings of the common messages.
 func commonMessages() CommonMessages {
 	return CommonMessages{
 		RootShort: Message{
@@ -31,10 +30,13 @@ func commonMessages() CommonMessages {
 				"It covers the full sandbox lifecycle (create, list, info, kill, pause, " +
 				"resume, connect, exec) and templates.",
 		},
+		FlagVerbose: Message{
+			ZH: "打印调试日志（含接口请求/返回）",
+			EN: "print debug logs (API requests/responses)",
+		},
 	}
 }
 
-// authMessages returns the localized strings of the auth messages.
 func authMessages() AuthMessages {
 	var msgs AuthMessages
 	initAuthSessionMessages(&msgs)
@@ -43,7 +45,6 @@ func authMessages() AuthMessages {
 	return msgs
 }
 
-// initAuthSessionMessages fills the auth message group session.
 func initAuthSessionMessages(msgs *AuthMessages) {
 	msgs.AuthShort = Message{
 		ZH: "登录 DevBox 沙箱管理器",
@@ -108,7 +109,6 @@ func initAuthSessionMessages(msgs *AuthMessages) {
 	}
 }
 
-// initAuthStatusMessages fills the auth message group status.
 func initAuthStatusMessages(msgs *AuthMessages) {
 	msgs.NotLoggedIn = Message{
 		ZH: "未登录",
@@ -161,7 +161,6 @@ func initAuthStatusMessages(msgs *AuthMessages) {
 	}
 }
 
-// initAuthCallbackMessages fills the auth message group callback.
 func initAuthCallbackMessages(msgs *AuthMessages) {
 	msgs.CallbackBizError = Message{
 		ZH: "登录失败: %s: %s\n请前往管理页面删除 API Key 后重试。API Key 管理页面： %s",
@@ -169,29 +168,8 @@ func initAuthCallbackMessages(msgs *AuthMessages) {
 			"Please go to the management page to delete API keys and try again. " +
 			"API key management page: %s",
 	}
-	msgs.CallbackForbidden = Message{
-		ZH: "来源校验失败",
-		EN: "forbidden",
-	}
-	msgs.CallbackNoMethod = Message{
-		ZH: "仅支持 POST 请求",
-		EN: "method not allowed",
-	}
-	msgs.CallbackBadBody = Message{
-		ZH: "请求体无效",
-		EN: "bad request",
-	}
-	msgs.CallbackLoginFail = Message{
-		ZH: "登录失败",
-		EN: "login failed",
-	}
-	msgs.CallbackMissingKey = Message{
-		ZH: "缺少 API Key",
-		EN: "missing api key",
-	}
 }
 
-// sandboxMessages returns the localized strings of the sandbox messages.
 func sandboxMessages() SandboxMessages {
 	var msgs SandboxMessages
 	initSandboxCommandMessages(&msgs)
@@ -203,7 +181,6 @@ func sandboxMessages() SandboxMessages {
 	return msgs
 }
 
-// initSandboxCommandMessages fills the sandbox message group command.
 func initSandboxCommandMessages(msgs *SandboxMessages) {
 	msgs.SandboxShort = Message{
 		ZH: "管理沙箱",
@@ -224,10 +201,6 @@ func initSandboxCommandMessages(msgs *SandboxMessages) {
 	msgs.AutoResumeRequires = Message{
 		ZH: "--lifecycle.autoresume 需要 --lifecycle.ontimeout pause",
 		EN: "--lifecycle.autoresume requires --lifecycle.ontimeout pause",
-	}
-	msgs.AutoPauseMemoryConflict = Message{
-		ZH: "--lifecycle.autopausememory=false 不能与 --lifecycle.autoresume 组合",
-		EN: "--lifecycle.autopausememory=false cannot be combined with --lifecycle.autoresume",
 	}
 	msgs.InvalidOnTimeout = Message{
 		ZH: "--lifecycle.ontimeout %q 无效（支持: pause, kill）",
@@ -259,7 +232,6 @@ func initSandboxCommandMessages(msgs *SandboxMessages) {
 	}
 }
 
-// initSandboxInfoKillMessages fills the sandbox message group infoKill.
 func initSandboxInfoKillMessages(msgs *SandboxMessages) {
 	msgs.ListEmpty = Message{
 		ZH: "未找到沙箱",
@@ -285,18 +257,6 @@ func initSandboxInfoKillMessages(msgs *SandboxMessages) {
 	msgs.InfoShort = Message{
 		ZH: "查看沙箱信息",
 		EN: "show information for a sandbox",
-	}
-	msgs.MetricsShort = Message{
-		ZH: "查看沙箱历史监控指标（5 秒采样）",
-		EN: "show historical metrics for a sandbox (5s sampling)",
-	}
-	msgs.MetricsFollowStopped = Message{
-		ZH: "沙箱已停止运行，指标输出结束",
-		EN: "sandbox is no longer running; metrics output stopped",
-	}
-	msgs.FlagMetricsFollow = Message{
-		ZH: "持续输出新采样，直到沙箱停止运行",
-		EN: "keep streaming new metrics until the sandbox stops running",
 	}
 	msgs.KillShort = Message{
 		ZH: "终止沙箱",
@@ -328,7 +288,6 @@ func initSandboxInfoKillMessages(msgs *SandboxMessages) {
 	}
 }
 
-// initSandboxLifecycleMessages fills the sandbox message group lifecycle.
 func initSandboxLifecycleMessages(msgs *SandboxMessages) {
 	msgs.FlagKillMetadata = Message{
 		ZH: "与 --all 一起使用时按元数据过滤",
@@ -337,14 +296,6 @@ func initSandboxLifecycleMessages(msgs *SandboxMessages) {
 	msgs.PauseShort = Message{
 		ZH: "暂停沙箱",
 		EN: "pause a sandbox",
-	}
-	msgs.FlagPauseMemory = Message{
-		ZH: "是否保存完整内存快照；--memory=false 只保存文件系统（恢复时冷启动）",
-		EN: "persist the full memory snapshot; --memory=false persists only the filesystem (resume cold-boots)",
-	}
-	msgs.FlagPauseMode = Message{
-		ZH: "快照类型：full 或 filesystem（filesystem 等价 --memory=false）",
-		EN: "snapshot kind: full or filesystem (filesystem equals --memory=false)",
 	}
 	msgs.Paused = Message{
 		ZH: "沙箱 %s 已被暂停",
@@ -393,7 +344,6 @@ func initSandboxLifecycleMessages(msgs *SandboxMessages) {
 	}
 }
 
-// initSandboxExecMessages fills the sandbox message group exec.
 func initSandboxExecMessages(msgs *SandboxMessages) {
 	msgs.NoProcessID = Message{
 		ZH: "沙箱未返回进程 ID",
@@ -435,17 +385,9 @@ func initSandboxExecMessages(msgs *SandboxMessages) {
 		ZH: "存活时间，单位秒（10-86400）",
 		EN: "time to live in seconds (10-86400)",
 	}
-	msgs.FlagMemory = Message{
-		ZH: "是否恢复内存快照；--memory=false 冷启动（只从文件系统恢复，丢失运行中的进程）",
-		EN: "restore the memory snapshot; --memory=false cold-boots from the filesystem (running processes are lost)",
-	}
 	msgs.InvalidTimeout = Message{
 		ZH: "timeout/duration 必须在 10-86400 秒之间，当前 %d",
 		EN: "timeout/duration must be between 10 and 86400 seconds, got %d",
-	}
-	msgs.InvalidPauseMode = Message{
-		ZH: "--mode %q 无效（支持: full, filesystem）",
-		EN: "invalid --mode %q (supported: full, filesystem)",
 	}
 	msgs.FlagMetadata = Message{
 		ZH: "元数据 key=value（可重复）",
@@ -461,7 +403,6 @@ func initSandboxExecMessages(msgs *SandboxMessages) {
 	}
 }
 
-// initSandboxSessionFlagMessages fills the sandbox message group sessionFlag.
 func initSandboxSessionFlagMessages(msgs *SandboxMessages) {
 	msgs.FlagEnv = Message{
 		ZH: "环境变量 key=value（可重复）",
@@ -482,10 +423,6 @@ func initSandboxSessionFlagMessages(msgs *SandboxMessages) {
 	msgs.FlagOnTimeout = Message{
 		ZH: "沙箱超时后的动作: pause 或 kill",
 		EN: "action when sandbox timeout is reached: pause or kill",
-	}
-	msgs.FlagAutoPauseMemory = Message{
-		ZH: "到期暂停的快照类型；--lifecycle.autopausememory=false 只保存文件系统（恢复时冷启动），不能与 --lifecycle.autoresume 组合",
-		EN: "snapshot kind when auto-pausing; --lifecycle.autopausememory=false persists only the filesystem (resume cold-boots), cannot be combined with --lifecycle.autoresume",
 	}
 	msgs.FlagAutoResume = Message{
 		ZH: "启用沙箱自动恢复，需要 --lifecycle.ontimeout pause",
@@ -517,7 +454,6 @@ func initSandboxSessionFlagMessages(msgs *SandboxMessages) {
 	}
 }
 
-// initSandboxListFlagMessages fills the sandbox message group listFlag.
 func initSandboxListFlagMessages(msgs *SandboxMessages) {
 	msgs.TunnelExpired = Message{
 		ZH: "沙箱 %s 的原隧道已过期，重复连接不会恢复原地址；请联系支持，或销毁后重建沙箱",
@@ -571,7 +507,6 @@ func initSandboxListFlagMessages(msgs *SandboxMessages) {
 	}
 }
 
-// templateMessages returns the localized strings of the template messages.
 func templateMessages() TemplateMessages {
 	return TemplateMessages{
 		TemplateShort: Message{
@@ -589,7 +524,6 @@ func templateMessages() TemplateMessages {
 	}
 }
 
-// clientMessages returns the localized strings of the client messages.
 func clientMessages() ClientMessages {
 	var msgs ClientMessages
 	initClientHTTPMessages(&msgs)
@@ -597,7 +531,6 @@ func clientMessages() ClientMessages {
 	return msgs
 }
 
-// initClientHTTPMessages fills the client message group hTTP.
 func initClientHTTPMessages(msgs *ClientMessages) {
 	msgs.Unauthorized = Message{
 		ZH: "API Key 无效或已被禁用",
@@ -641,7 +574,6 @@ func initClientHTTPMessages(msgs *ClientMessages) {
 	}
 }
 
-// initClientVerifyMessages fills the client message group verify.
 func initClientVerifyMessages(msgs *ClientMessages) {
 	msgs.VerifyFailed = Message{
 		ZH: "API Key 校验失败：%w",
@@ -681,7 +613,6 @@ func initClientVerifyMessages(msgs *ClientMessages) {
 	}
 }
 
-// parseMessages returns the localized strings of the parse messages.
 func parseMessages() ParseMessages {
 	return ParseMessages{
 		ExpectedKeyValue: Message{
@@ -691,7 +622,6 @@ func parseMessages() ParseMessages {
 	}
 }
 
-// configMessages returns the localized strings of the config messages.
 func configMessages() ConfigMessages {
 	return ConfigMessages{
 		ReadConfigFileFailed: Message{
@@ -721,7 +651,6 @@ func configMessages() ConfigMessages {
 	}
 }
 
-// outputMessages returns the localized strings of the output messages.
 func outputMessages() OutputMessages {
 	return OutputMessages{
 		UnknownFormat: Message{

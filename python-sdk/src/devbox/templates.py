@@ -10,8 +10,6 @@ from .models import TemplateInfo
 
 
 class Templates:
-    """Template operations against the Manager API."""
-
     def __init__(self, transport: SyncTransport) -> None:
         self._transport = transport
 

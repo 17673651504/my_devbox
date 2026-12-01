@@ -11,8 +11,7 @@ import (
 	"testing"
 )
 
-// TestSetWritesUserInfo verifies the config.Set path persists a user_info map
-// to the config file (isolated in a temp home, no side effects).
+// TestSetWritesUserInfo verifies Set persists a user_info map (isolated in a temp home).
 func TestSetWritesUserInfo(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("USERPROFILE", tmp)
@@ -35,9 +34,7 @@ func TestSetWritesUserInfo(t *testing.T) {
 	}
 }
 
-// TestSetAfterEmptyFile verifies Set/Unset keep working after an empty config
-// file (the state logout leaves behind) — an empty file must parse as no
-// values, not as a parse error.
+// TestSetAfterEmptyFile verifies Set/Unset after the empty file logout leaves behind.
 func TestSetAfterEmptyFile(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("USERPROFILE", tmp)
@@ -50,7 +47,6 @@ func TestSetAfterEmptyFile(t *testing.T) {
 		t.Fatalf("unset: %v", err)
 	}
 
-	// The file is now empty; Set must still work.
 	if err := Set("user_info", map[string]any{"user_name": "hw067826022", "user_id": "u-1"}); err != nil {
 		t.Fatalf("set after empty file: %v", err)
 	}

@@ -24,12 +24,10 @@ export const SandboxState = {
   Paused: 'paused',
   Stopped: 'stopped',
 } as const;
-/** One of the {@link SandboxState} values. */
 export type SandboxState = (typeof SandboxState)[keyof typeof SandboxState];
 
 /** Entry types returned by the sandbox filesystem. */
 export const FileType = { File: 'file', Directory: 'directory', Symlink: 'symlink' } as const;
-/** One of the {@link FileType} values. */
 export type FileType = (typeof FileType)[keyof typeof FileType];
 
 /** Deadline behavior requested at sandbox creation. */
@@ -86,7 +84,7 @@ export interface ProcessInfo {
   command: string;
   running: boolean;
   startedAt?: Date;
-} /** One decoded chunk of command output. */
+}
 export interface OutputChunk {
   stream: 'stdout' | 'stderr';
   data: string;
@@ -164,28 +162,9 @@ export interface Page<T> {
   total?: number;
 }
 
-/** One historical metrics sample of a sandbox, as reported by the Manager API. */
-export interface SandboxMetrics {
-  timestampUnix: number;
-  cpuCount: number;
-  cpuUsedPct: number;
-  memTotal: number;
-  memUsed: number;
-  memCache: number;
-  diskTotal: number;
-  diskUsed: number;
-  timestamp?: Date;
-  cpuPossible?: number;
-  cpuTarget?: number;
-  cpuTargetAttempts?: number;
-  cpuWritePendingMs?: number;
-  envdVersion?: string;
-}
-
 /**
- * Parses a Manager API sandbox payload into {@link SandboxInfo}; accepts the
- * documented field names and common snake_case variants. Throws
- * {@link ProtocolError} on an unknown state or lifecycle value.
+ * Parses a Manager API sandbox payload into {@link SandboxInfo}, accepting
+ * snake_case variants; throws {@link ProtocolError} on unknown state/lifecycle.
  */
 export function parseSandboxInfo(value: WireObject): SandboxInfo {
   const state = stringValue(pickOr(value, 'running', 'state', 'status'));
@@ -221,7 +200,6 @@ export function parseSandboxInfo(value: WireObject): SandboxInfo {
   };
 }
 
-/** Parses a Manager API template payload into {@link TemplateInfo}. */
 export function parseTemplateInfo(value: WireObject): TemplateInfo {
   return {
     templateId: stringValue(pick(value, 'templateId', 'templateID', 'template_id')),
@@ -236,9 +214,8 @@ export function parseTemplateInfo(value: WireObject): TemplateInfo {
 }
 
 /**
- * Parses a connect/create/resume payload into {@link SandboxConnection};
- * normalizes the envd endpoint to a complete HTTPS URL and fills the
- * connect token from `connectToken` or `envdAccessToken`.
+ * Parses a connect/create/resume payload into {@link SandboxConnection},
+ * normalizing the envd endpoint to an absolute HTTPS URL.
  */
 export function parseConnection(value: WireObject, sandboxId: string): SandboxConnection {
   let domain = stringValue(value.envdUrl ?? value.domain ?? '');
@@ -260,7 +237,6 @@ export function parseConnection(value: WireObject, sandboxId: string): SandboxCo
   };
 }
 
-/** Parses a process list entry into {@link ProcessInfo}. */
 export function parseProcessInfo(value: WireObject): ProcessInfo {
   const process =
     value.config && typeof value.config === 'object' ? objectValue(value.config) : value;
@@ -303,7 +279,6 @@ export function parseFileInfo(value: WireObject): FileInfo {
   };
 }
 
-/** Parses an envd `/metrics` payload into {@link EnvdMetrics}. */
 export function parseEnvdMetrics(value: WireObject): EnvdMetrics {
   const oomKills = value.oom_kills;
   return {
@@ -323,31 +298,7 @@ export function parseEnvdMetrics(value: WireObject): EnvdMetrics {
   };
 }
 
-/** Parses an envd OOM kill entry into {@link OomKill}. */
 export function parseOomKill(value: unknown): OomKill {
   const entry = objectValue(value, 'EnvD returned an invalid oom kill entry');
   return { seq: numberValue(pick(entry, 'seq')), process: stringValue(pick(entry, 'process')) };
-}
-
-/**
- * Parses a Manager API `/sandboxes/{id}/metrics` payload into
- * {@link SandboxMetrics}.
- */
-export function parseMetrics(value: WireObject): SandboxMetrics {
-  return {
-    timestampUnix: numberValue(pick(value, "timestampUnix")),
-    cpuCount: numberValue(pick(value, "cpuCount")),
-    cpuUsedPct: numberValue(pick(value, "cpuUsedPct")),
-    memTotal: numberValue(pick(value, "memTotal")),
-    memUsed: numberValue(pick(value, "memUsed")),
-    memCache: numberValue(pick(value, "memCache")),
-    diskTotal: numberValue(pick(value, "diskTotal")),
-    diskUsed: numberValue(pick(value, "diskUsed")),
-    timestamp: optionalDate(value.timestamp),
-    cpuPossible: optionalNumber(value.cpuPossible),
-    cpuTarget: optionalNumber(value.cpuTarget),
-    cpuTargetAttempts: optionalNumber(value.cpuTargetAttempts),
-    cpuWritePendingMs: optionalNumber(value.cpuWritePendingMs),
-    envdVersion: optionalString(value.envdVersion),
-  };
 }

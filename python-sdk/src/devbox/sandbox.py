@@ -1,8 +1,5 @@
-"""Sandbox lifecycle operations and the per-sandbox handles.
-
-:class:`Sandbox` / :class:`AsyncSandbox` are the main entry points; they
-carry the connection credentials and the ``commands`` / ``files`` / ``pty``
-/ ``git`` / ``envd`` data-plane namespaces.
+"""Sandbox lifecycle operations plus the :class:`Sandbox` / :class:`AsyncSandbox`
+handles that carry the data-plane namespaces.
 """
 
 from __future__ import annotations
@@ -13,7 +10,6 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any, Literal
 
@@ -31,7 +27,6 @@ from .models import (
     SandboxConnection,
     SandboxInfo,
     SandboxLifecycle,
-    SandboxMetrics,
     SandboxState,
 )
 from .pty import AsyncPty, Pty
@@ -67,15 +62,8 @@ class Sandboxes:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
-        auto_pause_memory: bool | None = None,
     ) -> Sandbox:
-        """Create a sandbox from a template and return its handle.
-
-        The handle carries a live envd connection with fresh credentials.
-        ``auto_pause_memory=False`` persists only the filesystem when the
-        sandbox auto-pauses on timeout; it cannot be combined with
-        ``lifecycle.auto_resume`` (aligned with e2b).
-        """
+        """Create a sandbox from a template; the handle carries fresh envd credentials."""
         payload = self._transport.request(
             "POST",
             "/sandboxes",
@@ -87,7 +75,6 @@ class Sandboxes:
                 build_id,
                 lifecycle,
                 network,
-                auto_pause_memory,
             ),
         )
         info, connection = _sandbox_payload(payload)
@@ -101,21 +88,12 @@ class Sandboxes:
             owns_sandbox=True,
         )
 
-    def connect(
-        self, sandbox_id: str, *, timeout: int = 300, memory: bool | None = None
-    ) -> Sandbox:
-        """Fetch Gateway credentials, resuming a paused sandbox when needed.
-
-        ``memory=False`` skips the memory snapshot: the sandbox cold-boots
-        from its filesystem on resume (aligned with e2b).
-        """
-        body: dict[str, object] = {"timeout": _checked_timeout(timeout)}
-        if memory is not None:
-            body["memory"] = memory
+    def connect(self, sandbox_id: str, *, timeout: int = 300) -> Sandbox:
+        """Fetch Gateway credentials, resuming a paused sandbox when needed."""
         payload = self._transport.request(
             "POST",
             f"/sandboxes/{_id(sandbox_id)}/connect",
-            json_body=body,
+            json_body={"timeout": _checked_timeout(timeout)},
         )
         info, connection = _sandbox_payload(payload)
         return Sandbox(
@@ -155,24 +133,6 @@ class Sandboxes:
         )
         return _sandbox_page(payload, headers.get("X-Next-Token"), headers.get("X-Total-Running"))
 
-    def metrics(self, sandbox_ids: Sequence[str]) -> Mapping[str, SandboxMetrics]:
-        """Return the latest metrics sample for 1-100 sandboxes in one request.
-
-        The Manager queries the collected time series; a sandbox that has
-        never been sampled is simply absent from the result.
-        """
-        payload = _mapping(
-            self._transport.request(
-                "GET",
-                "/sandboxes/metrics",
-                params={"sandbox_ids": ",".join(_sandbox_ids(sandbox_ids))},
-            )
-        )
-        values = _mapping(payload.get("sandboxes", {}))
-        return {
-            str(key): SandboxMetrics.from_wire(_mapping(value)) for key, value in values.items()
-        }
-
 
 class AsyncSandboxes:
     """Asynchronous sandbox lifecycle operations bound to a reusable client."""
@@ -200,15 +160,8 @@ class AsyncSandboxes:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
-        auto_pause_memory: bool | None = None,
     ) -> AsyncSandbox:
-        """Create a sandbox from a template and return its handle.
-
-        The handle carries a live envd connection with fresh credentials.
-        ``auto_pause_memory=False`` persists only the filesystem when the
-        sandbox auto-pauses on timeout; it cannot be combined with
-        ``lifecycle.auto_resume`` (aligned with e2b).
-        """
+        """Create a sandbox from a template; the handle carries fresh envd credentials."""
         payload = await self._transport.request(
             "POST",
             "/sandboxes",
@@ -220,7 +173,6 @@ class AsyncSandboxes:
                 build_id,
                 lifecycle,
                 network,
-                auto_pause_memory,
             ),
         )
         info, connection = _sandbox_payload(payload)
@@ -234,21 +186,12 @@ class AsyncSandboxes:
             owns_sandbox=True,
         )
 
-    async def connect(
-        self, sandbox_id: str, *, timeout: int = 300, memory: bool | None = None
-    ) -> AsyncSandbox:
-        """Fetch Gateway credentials, resuming a paused sandbox when needed.
-
-        ``memory=False`` skips the memory snapshot: the sandbox cold-boots
-        from its filesystem on resume (aligned with e2b).
-        """
-        body: dict[str, object] = {"timeout": _checked_timeout(timeout)}
-        if memory is not None:
-            body["memory"] = memory
+    async def connect(self, sandbox_id: str, *, timeout: int = 300) -> AsyncSandbox:
+        """Fetch Gateway credentials, resuming a paused sandbox when needed."""
         payload = await self._transport.request(
             "POST",
             f"/sandboxes/{_id(sandbox_id)}/connect",
-            json_body=body,
+            json_body={"timeout": _checked_timeout(timeout)},
         )
         info, connection = _sandbox_payload(payload)
         return AsyncSandbox(
@@ -288,34 +231,12 @@ class AsyncSandboxes:
         )
         return _sandbox_page(payload, headers.get("X-Next-Token"), headers.get("X-Total-Running"))
 
-    async def metrics(self, sandbox_ids: Sequence[str]) -> Mapping[str, SandboxMetrics]:
-        """Return the latest metrics sample for 1-100 sandboxes in one request.
-
-        The Manager queries the collected time series; a sandbox that has
-        never been sampled is simply absent from the result.
-        """
-        payload = _mapping(
-            await self._transport.request(
-                "GET",
-                "/sandboxes/metrics",
-                params={"sandbox_ids": ",".join(_sandbox_ids(sandbox_ids))},
-            )
-        )
-        values = _mapping(payload.get("sandboxes", {}))
-        return {
-            str(key): SandboxMetrics.from_wire(_mapping(value)) for key, value in values.items()
-        }
-
 
 class Sandbox:
     """The main synchronous entry point for one remote sandbox.
 
-    Runtime work is grouped by purpose: ``commands`` runs processes, ``files``
-    manages files, ``pty`` opens interactive terminals, and ``git`` performs
-    common repository operations.
-
-    Exiting its context manager deletes the remote sandbox. Call ``close()``
-    directly when only local connections should be released.
+    Exiting the context manager deletes the remote sandbox; ``close()`` only
+    releases local connections.
     """
 
     commands: Commands
@@ -339,16 +260,14 @@ class Sandbox:
         self._info = info
         self._connection = connection
         self._owns_control = owns_control
-        # Only handles created via Sandbox.create() own the sandbox; handles
-        # from Sandbox.connect() attach to a caller-owned sandbox and must
-        # not kill it on context-manager exit.
+        # Only create() handles own the sandbox; connect() handles attach to a
+        # caller-owned sandbox and must not kill it on context-manager exit.
         self._owns_sandbox = owns_sandbox
         self._killed = False
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: SyncTransport | None = None
-        # Single-flight guard: concurrent threads share one /connect refresh.
-        self._refresh_lock = threading.Lock()
+        self._connect_refresh_lock = threading.Lock()
         self.commands = Commands(self._gateway_transport)
         self.files = Filesystem(self._gateway_transport)
         self.pty = Pty(self.commands, self._gateway_transport)
@@ -364,16 +283,14 @@ class Sandbox:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        # Cleanup failures always propagate: Python chains them to the
-        # in-flight body exception (__context__), so a failed kill is visible
-        # instead of silently leaving a billed sandbox behind.
+        # Cleanup failures always propagate: Python chains them to the in-flight
+        # body exception (__context__), so a failed kill cannot pass silently.
         if self._owns_sandbox:
             self.kill()
         self.close()
 
     @property
     def sandbox_id(self) -> str:
-        """The sandbox ID of this handle."""
         return self._info.sandbox_id
 
     @property
@@ -396,7 +313,6 @@ class Sandbox:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
-        auto_pause_memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -427,7 +343,6 @@ class Sandbox:
                 build_id=build_id,
                 lifecycle=lifecycle,
                 network=network,
-                auto_pause_memory=auto_pause_memory,
             )
         except BaseException:
             transport.close()
@@ -440,7 +355,6 @@ class Sandbox:
         sandbox_id: str,
         *,
         timeout: int = 300,
-        memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -463,7 +377,7 @@ class Sandbox:
                 config.request_timeout,
                 gateway_url=config.gateway_url,
                 owns_control=True,
-            ).connect(sandbox_id, timeout=timeout, memory=memory)
+            ).connect(sandbox_id, timeout=timeout)
         except BaseException:
             transport.close()
             raise
@@ -475,24 +389,6 @@ class Sandbox:
             _mapping(self._control.request("GET", f"/sandboxes/{_id(self.sandbox_id)}"))
         )
         return self._info
-
-    def get_metrics(
-        self,
-        *,
-        start: int | datetime | None = None,
-        end: int | datetime | None = None,
-    ) -> tuple[SandboxMetrics, ...]:
-        """Return the historical metrics series collected every 5 seconds.
-
-        Both bounds are optional (Unix seconds or :class:`datetime`), aligned
-        with e2b; omitting them returns the full collected series.
-        """
-        payload = self._control.request(
-            "GET",
-            f"/sandboxes/{_id(self.sandbox_id)}/metrics",
-            params=_metric_params(start, end),
-        )
-        return tuple(SandboxMetrics.from_wire(item) for item in _items(payload))
 
     def is_running(self) -> bool:
         """Return whether the Manager reports the sandbox as running."""
@@ -521,10 +417,8 @@ class Sandbox:
     def pause(
         self, *, memory: bool | None = None, mode: Literal["full", "filesystem"] | None = None
     ) -> None:
-        """Save memory and disk, then close local runtime connections.
-
-        Manager does not expire paused sandbox records. Context manager exit
-        still deletes it; use ``close()`` to leave it available for resume.
+        """Save memory and disk, then close local runtime connections. Context
+        manager exit still deletes it; use ``close()`` to keep it resumable.
         """
         self._control.request(
             "POST", f"/sandboxes/{_id(self.sandbox_id)}/pause", json_body=_pause_body(memory, mode)
@@ -532,19 +426,12 @@ class Sandbox:
         self._info = replace(self._info, state=SandboxState.PAUSED)
         self._close_gateway()
 
-    def resume(self, *, timeout: int = 300, memory: bool | None = None) -> Sandbox:
-        """Resume a paused sandbox and replace this handle's previous connect token.
-
-        ``memory=False`` cold-boots from the filesystem snapshot instead of
-        restoring the memory snapshot (aligned with e2b).
-        """
-        body: dict[str, object] = {"timeout": _checked_timeout(timeout)}
-        if memory is not None:
-            body["memory"] = memory
+    def resume(self, *, timeout: int = 300) -> Sandbox:
+        """Resume a paused sandbox and replace this handle's previous connect token."""
         payload = self._control.request(
             "POST",
             f"/sandboxes/{_id(self.sandbox_id)}/resume",
-            json_body=body,
+            json_body={"timeout": _checked_timeout(timeout)},
         )
         info, connection = _sandbox_payload(payload)
         self._close_gateway()
@@ -595,10 +482,9 @@ class Sandbox:
     def _refresh_connection_if_needed(self) -> None:
         if not _token_needs_refresh(self._connection):
             return
-        # Single-flight: concurrent callers share one /connect refresh
-        # instead of stampeding the Manager with duplicate requests; the
-        # lock re-checks the token after acquiring.
-        with self._refresh_lock:
+        # Single-flight: concurrent callers share one /connect refresh instead
+        # of stampeding the Manager; the lock re-checks the token after acquiring.
+        with self._connect_refresh_lock:
             if not _token_needs_refresh(self._connection):
                 return
             old_url = _gateway_url(self._connection, self._gateway_url_override)
@@ -673,16 +559,14 @@ class AsyncSandbox:
         self._info = info
         self._connection = connection
         self._owns_control = owns_control
-        # Only handles created via AsyncSandbox.create() own the sandbox;
-        # handles from AsyncSandbox.connect() attach to a caller-owned
-        # sandbox and must not kill it on context-manager exit.
+        # Only create() handles own the sandbox; connect() handles attach to a
+        # caller-owned sandbox and must not kill it on context-manager exit.
         self._owns_sandbox = owns_sandbox
         self._killed = False
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: AsyncTransport | None = None
-        # Single-flight guard: concurrent tasks share one /connect refresh.
-        self._refresh_lock = asyncio.Lock()
+        self._connect_refresh_lock = asyncio.Lock()
         self.commands = AsyncCommands(self._gateway_transport)
         self.files = AsyncFilesystem(self._gateway_transport)
         self.pty = AsyncPty(self.commands, self._gateway_transport)
@@ -698,16 +582,14 @@ class AsyncSandbox:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        # Cleanup failures always propagate: Python chains them to the
-        # in-flight body exception (__context__), so a failed kill is visible
-        # instead of silently leaving a billed sandbox behind.
+        # Cleanup failures always propagate: Python chains them to the in-flight
+        # body exception (__context__), so a failed kill cannot pass silently.
         if self._owns_sandbox:
             await self.kill()
         await self.close()
 
     @property
     def sandbox_id(self) -> str:
-        """The sandbox ID of this handle."""
         return self._info.sandbox_id
 
     @property
@@ -730,7 +612,6 @@ class AsyncSandbox:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
-        auto_pause_memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -761,7 +642,6 @@ class AsyncSandbox:
                 build_id=build_id,
                 lifecycle=lifecycle,
                 network=network,
-                auto_pause_memory=auto_pause_memory,
             )
         except BaseException:
             await transport.close()
@@ -774,7 +654,6 @@ class AsyncSandbox:
         sandbox_id: str,
         *,
         timeout: int = 300,
-        memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -797,7 +676,7 @@ class AsyncSandbox:
                 config.request_timeout,
                 gateway_url=config.gateway_url,
                 owns_control=True,
-            ).connect(sandbox_id, timeout=timeout, memory=memory)
+            ).connect(sandbox_id, timeout=timeout)
         except BaseException:
             await transport.close()
             raise
@@ -809,24 +688,6 @@ class AsyncSandbox:
             _mapping(await self._control.request("GET", f"/sandboxes/{_id(self.sandbox_id)}"))
         )
         return self._info
-
-    async def get_metrics(
-        self,
-        *,
-        start: int | datetime | None = None,
-        end: int | datetime | None = None,
-    ) -> tuple[SandboxMetrics, ...]:
-        """Return the historical metrics series collected every 5 seconds.
-
-        Both bounds are optional (Unix seconds or :class:`datetime`), aligned
-        with e2b; omitting them returns the full collected series.
-        """
-        payload = await self._control.request(
-            "GET",
-            f"/sandboxes/{_id(self.sandbox_id)}/metrics",
-            params=_metric_params(start, end),
-        )
-        return tuple(SandboxMetrics.from_wire(item) for item in _items(payload))
 
     async def is_running(self) -> bool:
         """Return whether the Manager reports the sandbox as running."""
@@ -862,19 +723,12 @@ class AsyncSandbox:
         self._info = replace(self._info, state=SandboxState.PAUSED)
         await self._close_gateway()
 
-    async def resume(self, *, timeout: int = 300, memory: bool | None = None) -> AsyncSandbox:
-        """Resume a paused sandbox and replace this handle's previous connect token.
-
-        ``memory=False`` cold-boots from the filesystem snapshot instead of
-        restoring the memory snapshot (aligned with e2b).
-        """
-        body: dict[str, object] = {"timeout": _checked_timeout(timeout)}
-        if memory is not None:
-            body["memory"] = memory
+    async def resume(self, *, timeout: int = 300) -> AsyncSandbox:
+        """Resume a paused sandbox and replace this handle's previous connect token."""
         payload = await self._control.request(
             "POST",
             f"/sandboxes/{_id(self.sandbox_id)}/resume",
-            json_body=body,
+            json_body={"timeout": _checked_timeout(timeout)},
         )
         info, connection = _sandbox_payload(payload)
         await self._close_gateway()
@@ -926,9 +780,8 @@ class AsyncSandbox:
         if not _token_needs_refresh(self._connection):
             return
         # Single-flight: concurrent tasks share one /connect refresh instead
-        # of stampeding the Manager with duplicate requests; the lock
-        # re-checks the token after acquiring.
-        async with self._refresh_lock:
+        # of stampeding the Manager; the lock re-checks the token after acquiring.
+        async with self._connect_refresh_lock:
             if not _token_needs_refresh(self._connection):
                 return
             old_url = _gateway_url(self._connection, self._gateway_url_override)
@@ -1033,7 +886,6 @@ def _create_body(
     build_id: str | None,
     lifecycle: SandboxLifecycle | None,
     network: Mapping[str, bool] | None = None,
-    auto_pause_memory: bool | None = None,
 ) -> dict[str, object]:
     if not template.strip():
         raise ValueError("template must not be blank")
@@ -1043,12 +895,6 @@ def _create_body(
         "metadata": dict(metadata or {}),
         "envVars": dict(envs or {}),
     }
-    if auto_pause_memory is not None:
-        # Aligned with e2b: false persists only the filesystem and cannot be
-        # combined with autoResume.
-        if auto_pause_memory is False and lifecycle is not None and lifecycle.auto_resume:
-            raise ValueError("auto_pause_memory=False cannot be combined with auto_resume")
-        body["autoPauseMemory"] = auto_pause_memory
     if build_id:
         body["buildID"] = build_id
     if lifecycle is not None:
@@ -1077,21 +923,14 @@ def _create_body(
     return body
 
 
-def _pause_body(
-    memory: bool | None, mode: Literal["full", "filesystem"] | None
-) -> dict[str, object] | None:
-    # Aligned with e2b: mode="filesystem" (or memory=False) persists only the
-    # filesystem; resume cold-boots from disk and running processes are lost.
-    if mode is not None and mode not in ("full", "filesystem"):
-        raise ValueError("mode must be 'full' or 'filesystem'")
-    if memory is False and mode == "full":
-        raise ValueError("memory=False requires mode='filesystem'")
-    body: dict[str, object] = {}
-    if memory is not None:
-        body["memory"] = memory
-    if mode is not None:
-        body["mode"] = mode
-    return body or None
+def _pause_body(memory: bool | None, mode: str | None) -> dict[str, bool] | None:
+    if memory is False or mode == "filesystem":
+        raise ValueError("Only full memory snapshots are supported")
+    if memory is not None and not isinstance(memory, bool):
+        raise ValueError("memory must be a boolean")
+    if mode is not None and mode != "full":
+        raise ValueError("mode must be full")
+    return {"memory": True} if memory is not None or mode is not None else None
 
 
 def _sandbox_payload(value: object) -> tuple[SandboxInfo, SandboxConnection]:
@@ -1153,30 +992,6 @@ def _mapping(value: object) -> Mapping[str, Any]:
     return value
 
 
-def _sandbox_ids(values: Sequence[str]) -> tuple[str, ...]:
-    ids = tuple(dict.fromkeys(value for value in values if value))
-    if not ids or len(ids) > 100:
-        raise ValueError("sandbox_ids must contain between 1 and 100 unique IDs")
-    return ids
-
-
-def _metric_params(start: int | datetime | None, end: int | datetime | None) -> dict[str, int]:
-    params: dict[str, int] = {}
-    if start is not None:
-        params["start"] = _metric_timestamp(start)
-    if end is not None:
-        params["end"] = _metric_timestamp(end)
-    return params
-
-
-def _metric_timestamp(value: int | datetime) -> int:
-    if isinstance(value, int):
-        return value
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return int(value.timestamp())
-
-
 def _checked_timeout(timeout: int) -> int:
     if isinstance(timeout, bool) or not isinstance(timeout, int) or not 10 <= timeout <= 86400:
         raise ValueError("timeout must be an integer between 10 and 86400 seconds")
@@ -1191,10 +1006,8 @@ def _response_integer(value: str, field: str) -> int:
 
 
 def _id(value: str) -> str:
-    # Sandbox identifiers are opaque 1-128 character tokens of
-    # [A-Za-z0-9_-]. Enforcing the whitelist keeps values like "." or ".."
-    # out of request paths, where URL normalization would silently rewrite
-    # the endpoint (quote(safe="") does not help: quote("..") == "..").
+    # Sandbox IDs are 1-128 chars of [A-Za-z0-9_-]; the whitelist keeps "." and
+    # ".." out of request paths, where URL normalization would rewrite the endpoint.
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
         raise ValueError("identifier must be 1-128 characters of [A-Za-z0-9_-]")
     return value

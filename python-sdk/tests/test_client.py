@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -22,11 +21,7 @@ from devbox import (
 )
 from devbox.config import ConnectionConfig
 from devbox.models import SandboxConnection
-from devbox.sandbox import (
-    _checked_timeout,
-    _gateway_headers,
-    _gateway_url,
-)
+from devbox.sandbox import _checked_timeout, _gateway_headers, _gateway_url
 
 
 def test_pause_resume_replaces_runtime_credentials() -> None:
@@ -289,12 +284,10 @@ def test_create_uses_manager_contract() -> None:
 
 @pytest.mark.parametrize("public", [True, False])
 def test_create_network_and_full_pause(public: bool) -> None:
-    pauses: list[object] = []
-
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         if request.url.path.endswith("/pause"):
-            pauses.append(body)
+            assert body == {"memory": True}
             return httpx.Response(204)
         assert body["network"] == {"allowPublicTraffic": public}
         return httpx.Response(201, json=connection_response())
@@ -302,83 +295,8 @@ def test_create_network_and_full_pause(public: bool) -> None:
     with client(handler) as api:
         sandbox = api.sandboxes.create(network={"allow_public_traffic": public})
         sandbox.pause(mode="full")
-        sandbox.pause(memory=False)
-    assert pauses == [{"mode": "full"}, {"memory": False}]
-
-
-def test_pause_rejects_inconsistent_snapshot_kind() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(201, json=connection_response())
-
-    with client(handler) as api:
-        sandbox = api.sandboxes.create()
-        with pytest.raises(ValueError, match="mode must be"):
-            sandbox.pause(mode="invalid")  # type: ignore[arg-type]
-        with pytest.raises(ValueError, match="filesystem"):
-            sandbox.pause(memory=False, mode="full")
-
-
-def test_create_serializes_auto_pause_memory() -> None:
-    captured: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured.append(request)
-        return httpx.Response(201, json=connection_response())
-
-    with client(handler) as api:
-        api.sandboxes.create(auto_pause_memory=False)
-        api.sandboxes.create(auto_pause_memory=True)
-    bodies = [json.loads(r.content) for r in captured]
-    assert bodies[0]["autoPauseMemory"] is False
-    assert bodies[1]["autoPauseMemory"] is True
-
-
-def test_create_rejects_filesystem_auto_pause_with_auto_resume() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(201, json=connection_response())
-
-    with client(handler) as api, pytest.raises(ValueError, match="auto_resume"):
-        api.sandboxes.create(
-            lifecycle=SandboxLifecycle(on_timeout="pause", auto_resume=True),
-            auto_pause_memory=False,
-        )
-
-
-def test_resume_and_connect_accept_memory() -> None:
-    captured: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith(("/resume", "/connect")):
-            captured.append(request)
-        return httpx.Response(201, json=connection_response())
-
-    with client(handler) as api:
-        sandbox = api.sandboxes.create()
-        sandbox.resume(memory=False)
-        api.sandboxes.connect("sbx_123", memory=False)
-    bodies = [json.loads(r.content) for r in captured]
-    assert bodies[0] == {"timeout": 300, "memory": False}
-    assert bodies[1] == {"timeout": 300, "memory": False}
-
-
-@pytest.mark.asyncio
-async def test_async_resume_and_connect_accept_memory() -> None:
-    captured: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith(("/resume", "/connect")):
-            captured.append(request)
-        return httpx.Response(201, json=connection_response())
-
-    api = AsyncDevBox(
-        api_key="secret", api_url="https://api.test", http_transport=httpx.MockTransport(handler)
-    )
-    sandbox = await api.sandboxes.create()
-    await sandbox.resume(memory=False)
-    await api.sandboxes.connect("sbx_123", memory=False)
-    bodies = [json.loads(r.content) for r in captured]
-    assert bodies[0] == {"timeout": 300, "memory": False}
-    assert bodies[1] == {"timeout": 300, "memory": False}
+        with pytest.raises(ValueError, match="full memory"):
+            sandbox.pause(memory=False)
 
 
 def test_create_serializes_auto_resume_lifecycle() -> None:
@@ -708,108 +626,3 @@ def detail_response() -> dict[str, object]:
         "diskSizeMB": 10240,
         "state": "running",
     }
-
-
-def test_sandbox_metrics_series_and_batch() -> None:
-    point = {
-        "timestamp": "2026-11-18T08:00:00Z",
-        "timestampUnix": 1794988800,
-        "cpuCount": 2,
-        "cpuUsedPct": 12.5,
-        "memTotal": 2700000000,
-        "memUsed": 300000000,
-        "memCache": 500000000,
-        "diskTotal": 10737418240,
-        "diskUsed": 1073741824,
-        "cpuPossible": 2,
-        "cpuTarget": 2,
-        "cpuTargetAttempts": 1,
-        "cpuWritePendingMs": 0,
-        "envdVersion": "0.3.0",
-    }
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/sandboxes/sbx_123/metrics":
-            if request.url.params.get("start") is not None:
-                assert request.url.params.get("start") == "1000"
-                assert request.url.params.get("end") == "2000"
-            return httpx.Response(200, json=[point])
-        if request.url.path == "/sandboxes/metrics":
-            assert request.url.params.get("sandbox_ids") == "sbx_123,sbx_456"
-            return httpx.Response(200, json={"sandboxes": {"sbx_123": point}})
-        return httpx.Response(201, json=connection_response())
-
-    with client(handler) as api:
-        sandbox = api.sandboxes.create()
-        try:
-            series = sandbox.get_metrics()
-            assert len(series) == 1
-            sample = series[0]
-            assert sample.timestamp_unix == 1794988800
-            assert sample.cpu_used_pct == 12.5
-            assert sample.timestamp == datetime(2026, 11, 18, 8, 0, tzinfo=timezone.utc)
-            assert sample.cpu_possible == 2
-            assert sample.cpu_write_pending_ms == 0
-            assert sample.envd_version == "0.3.0"
-
-            bounded = sandbox.get_metrics(start=1000, end=2000)
-            assert len(bounded) == 1
-            assert bounded[0].timestamp_unix == 1794988800
-
-            latest = api.sandboxes.metrics(["sbx_123", "sbx_456", "sbx_123"])
-            assert list(latest) == ["sbx_123"]
-            assert latest["sbx_123"].memory_total_bytes == 2700000000
-        finally:
-            sandbox.close()
-
-
-@pytest.mark.asyncio
-async def test_async_sandbox_metrics_series_and_batch() -> None:
-    point = {
-        "timestamp": "2026-11-18T08:00:00Z",
-        "timestampUnix": 1794988800,
-        "cpuCount": 2,
-        "cpuUsedPct": 12.5,
-        "memTotal": 2700000000,
-        "memUsed": 300000000,
-        "memCache": 500000000,
-        "diskTotal": 10737418240,
-        "diskUsed": 1073741824,
-        "cpuPossible": 2,
-        "cpuTarget": 2,
-        "cpuTargetAttempts": 1,
-        "cpuWritePendingMs": 0,
-        "envdVersion": "0.3.0",
-    }
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/sandboxes/sbx_123/metrics":
-            return httpx.Response(200, json=[point])
-        if request.url.path == "/sandboxes/metrics":
-            return httpx.Response(200, json={"sandboxes": {"sbx_123": point}})
-        return httpx.Response(201, json=connection_response())
-
-    async with AsyncDevBox(
-        api_key="secret", api_url="https://api.test", http_transport=httpx.MockTransport(handler)
-    ) as api:
-        sandbox = await api.sandboxes.create()
-        try:
-            series = await sandbox.get_metrics()
-            assert len(series) == 1
-            assert series[0].envd_version == "0.3.0"
-
-            bounded = await sandbox.get_metrics(start=1000, end=2000)
-            assert len(bounded) == 1
-
-            latest = await api.sandboxes.metrics(["sbx_123"])
-            assert latest["sbx_123"].cpu_used_pct == 12.5
-        finally:
-            await sandbox.close()
-
-
-def test_sandbox_metrics_rejects_invalid_batch() -> None:
-    with client(lambda request: httpx.Response(200, json={"sandboxes": {}})) as api:
-        with pytest.raises(ValueError, match="1 and 100"):
-            api.sandboxes.metrics([])
-        with pytest.raises(ValueError, match="1 and 100"):
-            api.sandboxes.metrics([f"sbx_{i}" for i in range(101)])

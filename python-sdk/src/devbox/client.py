@@ -1,8 +1,6 @@
 """Client entry points for the DevBox Python SDK.
 
-Both clients resolve the API key from the ``api_key`` argument or the
-``DEVBOX_API_KEY`` / ``E2B_API_KEY`` environment variables, and expose the
-``sandboxes`` and ``templates`` namespaces.
+``api_key`` falls back to ``DEVBOX_API_KEY`` / ``E2B_API_KEY``.
 """
 
 from __future__ import annotations
@@ -19,10 +17,7 @@ from .templates import AsyncTemplates, Templates
 
 
 class DevBox:
-    """Reusable client for listing or operating multiple sandboxes.
-
-    Most applications can start with ``Sandbox.create()`` instead.
-    """
+    """Reusable client for listing or operating multiple sandboxes; prefer ``Sandbox.create()``."""
 
     def __init__(
         self,
@@ -74,10 +69,7 @@ class DevBox:
 
 
 class AsyncDevBox:
-    """Asynchronous counterpart of :class:`DevBox`.
-
-    Most applications can start with ``await AsyncSandbox.create()`` instead.
-    """
+    """Asynchronous counterpart of :class:`DevBox`; prefer ``await AsyncSandbox.create()``."""
 
     def __init__(
         self,

@@ -1,8 +1,6 @@
 """Exception types and API error decoding for the DevBox SDK.
 
-Every error raised by the SDK derives from :class:`DevBoxError`; HTTP and
-Connect (EnvD) error responses are mapped to the concrete subclasses by
-:func:`raise_for_response` and :func:`raise_connect_error`.
+HTTP and Connect (EnvD) error responses are mapped to the concrete subclasses.
 """
 
 from __future__ import annotations

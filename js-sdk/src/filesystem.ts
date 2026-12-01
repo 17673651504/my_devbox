@@ -16,27 +16,23 @@ import { type FileInfo, type FileWatchEvent, parseFileInfo } from './models.js';
 const FILESYSTEM = '/filesystem.Filesystem';
 type TransportProvider = () => Promise<Transport>;
 
-/** Options for {@link Filesystem.write}. */
 export interface WriteFileOptions {
   encoding?: BufferEncoding;
   /** Cooperative cancellation of the upload request. */
   signal?: AbortSignal;
 }
 
-/** Options for {@link Filesystem.readBytes} / {@link Filesystem.read}. */
 export interface ReadFileOptions {
   /** Cooperative cancellation of the download request. */
   signal?: AbortSignal;
 }
 
-/** Options for {@link Filesystem.list}. */
 export interface ListFilesOptions {
   depth?: number;
 }
 
 /**
- * File operations inside the sandbox: read/write files, list directories,
- * watch changes and upload/download. Paths must be absolute. Accessed via
+ * File operations inside the sandbox; paths must be absolute. Accessed via
  * {@link Sandbox.files}.
  */
 export class Filesystem {
@@ -46,7 +42,6 @@ export class Filesystem {
     this.#transport = transport;
   }
 
-  /** Reads a file as raw bytes. */
   async readBytes(path: string, options: ReadFileOptions = {}): Promise<Uint8Array> {
     return (await this.#transport()).requestBytes('GET', '/files', {
       params: { path: sandboxPath(path) },
@@ -72,12 +67,10 @@ export class Filesystem {
     return response.body as unknown as ReadableStream<Uint8Array>;
   }
 
-  /** Reads a file and decodes it with the given encoding (default utf8). */
   async read(path: string, encoding: BufferEncoding = 'utf8'): Promise<string> {
     return Buffer.from(await this.readBytes(path)).toString(encoding);
   }
 
-  /** Writes a file; string data is encoded with `options.encoding` (default utf8). */
   async write(
     path: string,
     data: string | Uint8Array,
@@ -112,7 +105,6 @@ export class Filesystem {
     return parseFileInfo(firstItem(payload));
   }
 
-  /** Writes multiple files in one call; keys are sandbox paths, values their content. */
   async writeBatch(
     files: Readonly<Record<string, string | Uint8Array>>,
     options: WriteFileOptions = {},
@@ -137,7 +129,6 @@ export class Filesystem {
     return items(payload, 'entries').map(parseFileInfo);
   }
 
-  /** Returns file/directory metadata for a single path. */
   async stat(path: string): Promise<FileInfo> {
     const payload = objectValue(
       await (await this.#transport()).connectUnary(`${FILESYSTEM}/Stat`, {
@@ -170,7 +161,6 @@ export class Filesystem {
     });
   }
 
-  /** Moves (renames) a file or directory. */
   async move(source: string, destination: string): Promise<void> {
     await (await this.#transport()).connectUnary(`${FILESYSTEM}/Move`, {
       source: sandboxPath(source),
@@ -178,7 +168,6 @@ export class Filesystem {
     });
   }
 
-  /** Removes a file or directory. */
   async remove(path: string): Promise<void> {
     await (await this.#transport()).connectUnary(`${FILESYSTEM}/Remove`, {
       path: sandboxPath(path),
@@ -194,9 +183,8 @@ export class Filesystem {
   }
 
   /**
-   * Downloads a sandbox file to a local path via a chunked stream and an
-   * atomic rename: an interrupted transfer leaves the previous file intact
-   * and cleans up the temporary one. Returns the local path.
+   * Downloads to a local path via a chunked stream and an atomic rename: an
+   * interrupted transfer keeps the previous file and removes the temp one.
    */
   async download(remotePath: string, localPath: string): Promise<string> {
     const target = path.resolve(localPath);
@@ -220,10 +208,8 @@ export class Filesystem {
   }
 
   /**
-   * Watches a directory and yields change events. `options.recursive`
-   * includes subdirectories; `options.includeEntry` toggles the resolved
-   * `entry` metadata on each event. The stream ends when the generator is
-   * closed (return/break).
+   * Watches a directory and yields change events; `recursive` includes
+   * subdirectories and `includeEntry` toggles the resolved entry metadata.
    */
   async *watch(
     path: string,

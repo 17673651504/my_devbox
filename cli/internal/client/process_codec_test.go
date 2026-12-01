@@ -11,14 +11,12 @@ import (
 	"testing"
 )
 
-// TestNewProcessClientUsesJSONCodec locks the data-plane codec contract: a
-// streaming request must be application/connect+json (aligned with the
-// processes API docs, keeping -v logs readable).
+// TestNewProcessClientUsesJSONCodec pins application/connect+json for streaming requests.
 func TestNewProcessClientUsesJSONCodec(t *testing.T) {
 	var gotContentType string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotContentType = r.Header.Get("Content-Type")
-		// The handler returning a Connect error immediately is fine; the test only inspects the request header.
+		// The test only inspects the request header; an immediate Connect error is fine.
 		w.Header().Set("Content-Type", "application/connect+json")
 		w.WriteHeader(http.StatusNotImplemented)
 		_, _ = w.Write([]byte(`{"code":"unimplemented","message":"test"}`))

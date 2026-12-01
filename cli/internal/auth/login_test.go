@@ -15,10 +15,14 @@ import (
 	"time"
 )
 
-// startTestSession starts a login session against the devstation login page,
-// registering Close with t; it fails the test when the session cannot start.
+// startTestSession starts a session and closes it with t; the browser opener is stubbed.
 func startTestSession(t *testing.T) *LoginSession {
 	t.Helper()
+
+	prevOpen := openBrowser
+	openBrowser = func(string) error { return nil }
+	t.Cleanup(func() { openBrowser = prevOpen })
+
 	session, err := StartLogin("https://devstation.connect.huaweicloud.com")
 	if err != nil {
 		t.Fatalf("start login: %v", err)
@@ -74,8 +78,7 @@ func TestStartLoginRejectsMissingKey(t *testing.T) {
 	}
 }
 
-// postCallback posts body with the given Origin header ("" omits it) and
-// returns the response status.
+// postCallback posts body with the given Origin header ("" omits it), returning the status.
 func postCallback(t *testing.T, port, origin, body string) int {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+port+"/",
@@ -95,9 +98,7 @@ func postCallback(t *testing.T, port, origin, body string) int {
 	return resp.StatusCode
 }
 
-// TestStartLoginRejectsForeignOrigin verifies the callback fails closed: only
-// the login page origin is accepted; foreign or missing Origin headers get 403
-// and never satisfy the wait (a planted-key CSRF is rejected).
+// TestStartLoginRejectsForeignOrigin verifies the callback fails closed on a foreign origin.
 func TestStartLoginRejectsForeignOrigin(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -201,5 +202,37 @@ func TestSystemLang(t *testing.T) {
 	lang := systemLang()
 	if lang != "zh-cn" && lang != "en-us" {
 		t.Fatalf("systemLang = %q, want zh-cn or en-us", lang)
+	}
+}
+
+func TestLangFromLocale(t *testing.T) {
+	cases := map[string]string{
+		"zh_CN.UTF-8": "zh-cn",
+		"ZH-cn":       "zh-cn",
+		"zh-Hans-CN":  "zh-cn",
+		"en_US.UTF-8": "en-us",
+		"en-US":       "en-us",
+		"ja_JP.UTF-8": "",
+		"":            "",
+	}
+	for locale, want := range cases {
+		if got := langFromLocale(locale); got != want {
+			t.Fatalf("langFromLocale(%q) = %q, want %q", locale, got, want)
+		}
+	}
+}
+
+func TestSystemLangEnvPrecedence(t *testing.T) {
+	t.Setenv("LC_MESSAGES", "")
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LANG", "zh_CN.UTF-8")
+	if got := systemLang(); got != "zh-cn" {
+		t.Fatalf("systemLang with LANG=zh_CN = %q, want zh-cn", got)
+	}
+
+	// LC_ALL outranks LANG.
+	t.Setenv("LC_ALL", "en_US.UTF-8")
+	if got := systemLang(); got != "en-us" {
+		t.Fatalf("systemLang with LC_ALL=en_US = %q, want en-us", got)
 	}
 }

@@ -2,12 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-// Package output renders command results as either aligned tables, key/value
-// lines or raw JSON.
-//
-// Text rendering is delegated to github.com/jedib0t/go-pretty/v6/table while
-// JSON output uses encoding/json, keeping command code free of formatting
-// concerns.
+// Package output renders results as aligned tables, key/value lines or raw JSON.
 package output
 
 import (
@@ -23,18 +18,14 @@ import (
 	"github.com/huaweicloud/devspace-devbox/cli/internal/i18n"
 )
 
-// Format selects the rendering style.
 type Format string
 
 const (
-	// FormatText renders tables or key/value pairs (human friendly).
 	FormatText Format = "text"
-	// FormatJSON renders the raw API payloads.
 	FormatJSON Format = "json"
 )
 
-// ParseFormat validates/normalizes --format values. "pretty" is an alias of
-// text (e2b-compatible flag values).
+// ParseFormat normalizes --format; "pretty" and "table" are aliases of text (e2b-compatible).
 func ParseFormat(s string) (Format, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", "text", "table", "pretty":
@@ -46,17 +37,12 @@ func ParseFormat(s string) (Format, error) {
 	}
 }
 
-// KV is a single key/value line used for single-entity renders.
 type KV struct {
 	Key   string
 	Value string
 }
 
-// Spec describes one render. Exactly one of the render variants applies:
-//
-//   - KV is used for single entities in text mode
-//   - Headers+Rows build a table in text mode
-//   - JSON carries the raw payload for JSON mode
+// Spec describes one render: KV for an entity, Headers+Rows for a table, JSON for --format json.
 type Spec struct {
 	KV      []KV
 	Headers []string
@@ -64,7 +50,6 @@ type Spec struct {
 	JSON    any
 }
 
-// Print renders spec to w using format.
 func Print(w io.Writer, format Format, spec Spec) error {
 	if format == FormatJSON {
 		return PrintJSON(w, spec.JSON)
@@ -75,7 +60,6 @@ func Print(w io.Writer, format Format, spec Spec) error {
 	return printTable(w, spec.Headers, spec.Rows)
 }
 
-// PrintJSON writes v as indented JSON followed by a newline.
 func PrintJSON(w io.Writer, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
@@ -108,17 +92,11 @@ func printTable(w io.Writer, headers []string, rows [][]string) error {
 			return fmt.Errorf(i18n.T(i18n.Msg.Output.RowLengthMismatch), len(r), len(headers))
 		}
 	}
-	// go-pretty's Render() cannot report write failures (eg. a closed pipe or
-	// a full disk), so render into a buffer and write it out explicitly; the
-	// write error propagates and the command exits non-zero instead of
-	// silently truncating the output.
+	// go-pretty's Render cannot report write failures, so render into a buffer and write it out.
 	var buf bytes.Buffer
 	t := table.NewWriter()
 	t.SetOutputMirror(&buf)
-	t.Style().Options.DrawBorder = false
-	t.Style().Options.SeparateColumns = false
-	t.Style().Options.SeparateHeader = false
-	t.Style().Options.SeparateRows = false
+	t.Style().Options = table.OptionsNoBordersAndSeparators
 
 	headerRow := make(table.Row, len(headers))
 	for i, h := range headers {
@@ -138,16 +116,13 @@ func printTable(w io.Writer, headers []string, rows [][]string) error {
 	return err
 }
 
-// Dash renders empty strings as "-" for table cells.
-func Dash(s string) string {
+func OrDash(s string) string {
 	if s == "" {
 		return "-"
 	}
 	return s
 }
 
-// FormatTime renders t in local time as "2006-01-02 15:04:05"; a zero time
-// renders as "-".
 func FormatTime(t time.Time) string {
 	if t.IsZero() {
 		return "-"
@@ -155,7 +130,6 @@ func FormatTime(t time.Time) string {
 	return t.Local().Format("2006-01-02 15:04:05")
 }
 
-// FormatTimePtr renders a nullable time field; nil renders as "-".
 func FormatTimePtr(t *time.Time) string {
 	if t == nil {
 		return "-"
@@ -163,13 +137,10 @@ func FormatTimePtr(t *time.Time) string {
 	return FormatTime(*t)
 }
 
-// JoinList joins string items with ", ".
 func JoinList(items []string) string {
 	return strings.Join(items, ", ")
 }
 
-// FormatMetadata renders sandbox metadata as JSON (e2b-compatible); nil or
-// empty renders as "{}".
 func FormatMetadata(m *map[string]string) string {
 	if m == nil {
 		return "{}"
@@ -177,7 +148,6 @@ func FormatMetadata(m *map[string]string) string {
 	return JSONString(*m)
 }
 
-// JSONString renders v as compact JSON; failures render as "{}".
 func JSONString(v any) string {
 	data, err := json.Marshal(v)
 	if err != nil {

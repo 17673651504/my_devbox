@@ -25,9 +25,8 @@ export function objectItems(value: unknown): WireObject[] {
 
 export function pick(value: WireObject, ...keys: string[]): unknown {
   for (const key of keys) {
-    // hasOwn, not `in`: `in` walks the prototype chain, so a key like
-    // "constructor" would return inherited Object members from a wire
-    // payload instead of failing.
+    // hasOwn, not `in`: `in` walks the prototype chain, so "constructor"
+    // would return inherited Object members instead of failing.
     if (Object.hasOwn(value, key)) {
       return value[key];
     }
@@ -102,10 +101,8 @@ export function stringRecord(value: unknown): Record<string, string> {
 }
 
 /**
- * Sandbox identifiers are opaque 1-128 character tokens of [A-Za-z0-9_-]
- * (UUIDs and aliases both fit). Enforcing the whitelist keeps values like
- * "." or ".." out of request paths, where URL normalization would silently
- * rewrite the endpoint.
+ * Sandbox identifiers are opaque 1-128 character tokens of [A-Za-z0-9_-];
+ * the whitelist keeps "." / ".." out of request paths.
  */
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 

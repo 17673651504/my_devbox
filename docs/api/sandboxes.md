@@ -29,7 +29,7 @@
 | `metadata` | object | 否 | 业务标签，值为字符串 |
 | `autoPause` | boolean | 否 | 到期后暂停而非销毁，默认 false；与 E2B 请求字段一致 |
 | `autoResume` | object / boolean | 否 | 推荐 `{"enabled":true}`，也接受 boolean；启用时要求 `autoPause=true` |
-| `autoPauseMemory` | boolean | 否 | 到期暂停的快照类型，默认 true 保存完整内存快照；false 只保存文件系统（恢复时冷启动，丢失运行中的进程），且不能与 `autoResume` 组合 |
+| `autoPauseMemory` | boolean | 否 | 只支持 true 或省略，保存完整内存快照 |
 | `lifecycle.onTimeout` | string | 否 | `kill` 或 `pause`，默认 `kill` |
 | `lifecycle.autoResume` | boolean | 否 | 允许访问时自动恢复，默认 false；启用时 `onTimeout` 必须为 `pause` |
 
@@ -97,7 +97,7 @@ curl --fail-with-body "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID" \
 
 `POST /sandboxes/{sandboxID}/connect`
 
-请求体可省略，或传入 `{"timeout":300}`。`timeout` 为可选整数，单位秒，范围 10–86400。可选 `memory:false` 冷启动：恢复暂停的沙箱时从文件系统快照启动，丢失暂停前的运行态（对齐 e2b 的 reboot 语义）；对运行中的沙箱该字段无效。
+请求体可省略，或传入 `{"timeout":300}`。`timeout` 为可选整数，单位秒，范围 10–86400。
 
 可选 `resume` 为 boolean，默认 true。传 `{"resume":false}` 只为运行中的沙箱准备凭证；沙箱已暂停时返回 409 `sandbox_paused`，不会恢复。SDK 自动换凭证在未允许自动恢复时使用此选项。主动调用 `connect()` 或 `resume()` 仍可恢复 `autoResume=false` 的沙箱。
 
@@ -132,9 +132,9 @@ curl --fail-with-body "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/connect" \
 
 `POST /sandboxes/{sandboxID}/pause`
 
-无请求体时保存完整内存快照。也可传 JSON 选择快照类型：`{"memory":false}` 或等价的 `{"mode":"filesystem"}` 只保存文件系统，恢复时冷启动（丢失运行中的进程），且不能被网关自动唤醒；省略或 `{"memory":true}` / `{"mode":"full"}` 保存完整内存快照。已暂停时也返回 204。
+无请求体。请求等待快照保存与暂停完成后返回 HTTP 204，无响应体；已暂停时也返回 204。
 
-暂停、恢复和连接均接受 `memory` 字段；`memory:false` 需要环境支持 filesystem 快照，不支持时返回 400。
+也可传 `{"memory":true}`。暂停、恢复和连接均接受 `memory:true` 或省略；`memory:false` 返回 400 `memory_snapshot_required`，不会静默改成完整内存恢复。
 
 ```bash
 curl --fail-with-body -X POST "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/pause" \
@@ -147,7 +147,7 @@ curl --fail-with-body -X POST "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/pause" \
 
 `POST /sandboxes/{sandboxID}/resume`
 
-请求体可省略，或传入 `{"timeout":300}`。timeout 的单位、范围与创建相同；省略时使用服务默认运行时长。可选 `memory:false` 冷启动：从文件系统快照恢复，丢失暂停前内存中的运行态（对齐 e2b 的 reboot 语义）。
+请求体可省略，或传入 `{"timeout":300}`。timeout 的单位、范围与创建相同；省略时使用服务默认运行时长。
 
 ```bash
 curl --fail-with-body "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/resume" \

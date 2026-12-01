@@ -13,11 +13,13 @@ export default defineConfig({
       { text: "SDK 参考", link: "/reference/sdk" },
       { text: "CLI 参考", link: "/cli/" },
       { text: "SKILL 参考", link: "/skill/" },
+      { text: "更新日志", link: "/changelog" },
     ],
     sidebar: [
       {
         text: "开始使用",
         items: [
+          { text: "API Key", link: "/api-key" },
           { text: "快速入门", link: "/" },
           { text: "选择模板", link: "/guide/templates" },
         ],
@@ -44,6 +46,7 @@ export default defineConfig({
         text: "API 参考",
         items: [
           { text: "通用约定", link: "/api/" },
+          { text: "API Key", link: "/api/api-keys" },
           { text: "沙箱", link: "/api/sandboxes" },
           { text: "模板", link: "/api/templates" },
           { text: "进程与终端", link: "/api/processes" },
@@ -81,6 +84,7 @@ export default defineConfig({
       {
         text: "参考",
         items: [
+          { text: "更新日志", link: "/changelog" },
           { text: "问题排查", link: "/reference/troubleshooting" },
           { text: "免责声明", link: "/reference/disclaimer" },
         ],

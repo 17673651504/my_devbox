@@ -26,7 +26,6 @@ devbox sandbox create <templateID>
 | `-u, --user` | 在沙箱内以指定用户打开终端，用户须已存在 |
 | `--lifecycle.ontimeout` | 到期动作：`pause` 或 `kill` |
 | `--lifecycle.autoresume` | 到期暂停后允许网关自动恢复，需配合 `--lifecycle.ontimeout pause` |
-| `--lifecycle.autopausememory` | 到期暂停的快照类型；`--lifecycle.autopausememory=false` 只保存文件系统（恢复时冷启动），不能与 `--lifecycle.autoresume` 组合 |
 | `--network.allow-public-traffic=false` | 应用端口访问需要连接凭证；省略此选项时允许匿名访问应用端口 |
 
 ### 只创建不进终端
@@ -49,7 +48,6 @@ devbox sandbox connect <sandboxID> -c /tmp -e MYTEST=123
 | 参数 | 说明 |
 | --- | --- |
 | `-t, --timeout` | 存活时间，单位秒（10–86400）；省略时，运行中的沙箱不延长，暂停的沙箱恢复后使用服务默认时长 |
-| `--memory` | 是否恢复内存快照；`--memory=false` 冷启动（只从文件系统恢复，丢失运行中的进程） |
 | `-c, --cwd` | 终端会话在沙箱内的工作目录 |
 | `-e, --env` | 终端会话的环境变量，`key=value`，可重复 |
 | `-u, --user` | 在沙箱内以指定用户打开终端，用户须已存在 |
@@ -88,33 +86,24 @@ devbox sandbox info <sandboxID> -f json
 
 ## 暂停沙箱
 
-暂停会保存沙箱的内存与磁盘状态；`--memory=false` 或 `--mode filesystem` 只保存文件系统，恢复时冷启动（丢失运行中的进程）：
+暂停会保存沙箱的内存与磁盘状态：
 
 ```bash
 devbox sandbox pause <sandboxID>
-devbox sandbox pause <sandboxID> --memory=false
-devbox sandbox pause <sandboxID> --mode filesystem
 ```
-
-| 参数 | 说明 |
-| --- | --- |
-| `--memory` | 是否保存完整内存快照；`--memory=false` 只保存文件系统 |
-| `--mode` | 快照类型：`full` 或 `filesystem`（filesystem 等价 `--memory=false`） |
 
 ## 恢复沙箱
 
-恢复已暂停的沙箱，数据不丢失；`--memory=false` 冷启动（从文件系统快照恢复，丢失暂停前运行态）：
+恢复已暂停的沙箱，数据不丢失：
 
 ```bash
 devbox sandbox resume <sandboxID>
 devbox sandbox resume <sandboxID> -t 600
-devbox sandbox resume <sandboxID> --memory=false
 ```
 
 | 参数 | 说明 |
 | --- | --- |
 | `-t, --timeout` | 恢复后的存活时间，单位秒（10–86400）；省略时使用服务默认时长 |
-| `--memory` | 是否恢复内存快照；`--memory=false` 冷启动 |
 
 ## 重设存活时间
 
@@ -139,26 +128,6 @@ devbox sandbox refresh <sandboxID> -d 300
 | 参数 | 说明 |
 | --- | --- |
 | `-d, --duration` | 存活时间延长秒数（10-86400，默认 300） |
-
-## 查看监控指标
-
-查看沙箱的历史监控指标（5 秒采样，CPU / 内存 / 磁盘）：
-
-```bash
-devbox sandbox metrics <sandboxID>
-devbox sandbox metrics <sandboxID> -f json
-```
-
-加 `--follow` 持续输出新采样，直到沙箱停止运行（Ctrl+C 退出）：
-
-```bash
-devbox sandbox metrics <sandboxID> --follow
-```
-
-| 参数 | 说明 |
-| --- | --- |
-| `-f, --follow` | 持续输出新采样，直到沙箱停止运行 |
-| `--format` | 输出格式：`pretty` 或 `json` |
 
 ## 删除沙箱
 

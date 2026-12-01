@@ -1,7 +1,7 @@
 """Data models and wire (API payload) parsing for the DevBox Python SDK.
 
-The ``from_wire`` classmethods accept the documented field names and common
-snake_case variants, and raise :class:`ProtocolError` on invalid values.
+``from_wire`` accepts snake_case field variants and raises
+:class:`ProtocolError` on invalid values.
 """
 
 from __future__ import annotations
@@ -68,7 +68,6 @@ class TemplateInfo:
 
     @classmethod
     def from_wire(cls, value: Mapping[str, Any]) -> TemplateInfo:
-        """Parses a Manager API template payload."""
         return cls(
             template_id=str(_pick(value, "templateId", "templateID", "template_id")),
             name=str(
@@ -101,7 +100,6 @@ class SandboxInfo:
 
     @classmethod
     def from_wire(cls, value: Mapping[str, Any]) -> SandboxInfo:
-        """Parses a Manager API sandbox payload."""
         return cls(
             sandbox_id=str(_pick(value, "sandboxId", "sandboxID", "sandbox_id", "id")),
             template_id=str(
@@ -135,9 +133,8 @@ class SandboxConnection:
 
     @classmethod
     def from_wire(cls, value: Mapping[str, Any], sandbox_id: str) -> SandboxConnection:
-        """Parses a connect/create/resume payload; normalizes the envd
-        endpoint to a complete HTTPS URL and fills the connect token from
-        ``connectToken`` or ``envdAccessToken``.
+        """Parses a connect/create/resume payload: normalizes the envd endpoint
+        to an HTTPS URL and falls back to ``envdAccessToken`` for the connect token.
         """
         domain = str(value.get("domain") or "")
         url = value.get("envdUrl")
@@ -170,7 +167,6 @@ class ProcessInfo:
 
     @classmethod
     def from_wire(cls, value: Mapping[str, Any]) -> ProcessInfo:
-        """Parses a process list entry."""
         config = value.get("config")
         process = config if isinstance(config, Mapping) else value
         cmd = str(_pick(process, "command", "cmd", default=""))
@@ -196,8 +192,6 @@ class OutputChunk:
 
 @dataclass(frozen=True, slots=True)
 class CommandResult:
-    """Final result of a completed command."""
-
     exit_code: int
     stdout: str = ""
     stderr: str = ""
@@ -218,21 +212,16 @@ class PtySize:
 
 @dataclass(frozen=True, slots=True)
 class EnvdHealth:
-    """Health info of the sandbox-local envd service."""
-
     envd_version: str
 
 
 @dataclass(frozen=True, slots=True)
 class OomKill:
-    """One guest-kernel OOM kill event."""
-
     seq: int
     process: str
 
     @classmethod
     def from_wire(cls, value: Mapping[str, Any]) -> OomKill:
-        """Parses an envd OOM kill entry."""
         return cls(seq=_integer(_pick(value, "seq")), process=str(_pick(value, "process")))
 
 
@@ -256,7 +245,6 @@ class EnvdMetrics:
 
     @classmethod
     def from_wire(cls, value: Mapping[str, Any]) -> EnvdMetrics:
-        """Parses an envd ``/metrics`` payload."""
         timestamp = parse_optional_datetime(_pick(value, "ts"))
         if timestamp is None:
             raise ProtocolError("EnvD metrics response field is missing: ts")
@@ -337,7 +325,6 @@ class FileWatchEvent:
 
     @classmethod
     def from_wire(cls, value: Mapping[str, Any]) -> FileWatchEvent:
-        """Parses a filesystem watch event."""
         raw_entry = value.get("entry")
         return cls(
             name=str(value.get("name", "")),
@@ -357,46 +344,6 @@ class Page(Generic[T]):
     items: tuple[T, ...]
     next_token: str | None = None
     total: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class SandboxMetrics:
-    """One historical metrics sample of a sandbox, as reported by the Manager API."""
-
-    timestamp_unix: int
-    cpu_count: int
-    cpu_used_pct: float
-    memory_total_bytes: int
-    memory_used_bytes: int
-    memory_cache_bytes: int
-    disk_total_bytes: int
-    disk_used_bytes: int
-    timestamp: datetime | None = None
-    cpu_possible: int | None = None
-    cpu_target: int | None = None
-    cpu_target_attempts: int | None = None
-    cpu_write_pending_ms: int | None = None
-    envd_version: str | None = None
-
-    @classmethod
-    def from_wire(cls, value: Mapping[str, Any]) -> SandboxMetrics:
-        """Parses a Manager API ``/sandboxes/{id}/metrics`` payload."""
-        return cls(
-            timestamp_unix=_integer(_pick(value, "timestampUnix")),
-            cpu_count=_integer(_pick(value, "cpuCount")),
-            cpu_used_pct=_number(_pick(value, "cpuUsedPct")),
-            memory_total_bytes=_integer(_pick(value, "memTotal")),
-            memory_used_bytes=_integer(_pick(value, "memUsed")),
-            memory_cache_bytes=_integer(_pick(value, "memCache")),
-            disk_total_bytes=_integer(_pick(value, "diskTotal")),
-            disk_used_bytes=_integer(_pick(value, "diskUsed")),
-            timestamp=parse_optional_datetime(value.get("timestamp")),
-            cpu_possible=_optional_int(value.get("cpuPossible")),
-            cpu_target=_optional_int(value.get("cpuTarget")),
-            cpu_target_attempts=_optional_int(value.get("cpuTargetAttempts")),
-            cpu_write_pending_ms=_optional_int(value.get("cpuWritePendingMs")),
-            envd_version=_optional_str(value.get("envdVersion")),
-        )
 
 
 def parse_optional_datetime(value: object) -> datetime | None:

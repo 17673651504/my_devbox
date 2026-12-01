@@ -1,7 +1,7 @@
 """Public DevBox SDK API.
 
-Start with :class:`Sandbox` for one sandbox. Use :class:`DevBox` only when an
-application needs to manage several sandboxes through one reusable client.
+Start with :class:`Sandbox`; use :class:`DevBox` to manage several sandboxes
+through one reusable client.
 """
 
 __all__ = [
