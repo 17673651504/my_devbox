@@ -66,10 +66,14 @@ class Sandboxes:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        auto_pause_memory: bool | None = None,
     ) -> Sandbox:
         """Create a sandbox from a template and return its handle.
 
         The handle carries a live envd connection with fresh credentials.
+        ``auto_pause_memory=False`` persists only the filesystem when the
+        sandbox auto-pauses on timeout; it cannot be combined with
+        ``lifecycle.auto_resume`` (aligned with e2b).
         """
         payload = self._transport.request(
             "POST",
@@ -82,6 +86,7 @@ class Sandboxes:
                 build_id,
                 lifecycle,
                 network,
+                auto_pause_memory,
             ),
         )
         info, connection = _sandbox_payload(payload)
@@ -94,12 +99,21 @@ class Sandboxes:
             owns_control=self._owns_control,
         )
 
-    def connect(self, sandbox_id: str, *, timeout: int = 300) -> Sandbox:
-        """Fetch Gateway credentials, resuming a paused sandbox when needed."""
+    def connect(
+        self, sandbox_id: str, *, timeout: int = 300, memory: bool | None = None
+    ) -> Sandbox:
+        """Fetch Gateway credentials, resuming a paused sandbox when needed.
+
+        ``memory=False`` skips the memory snapshot: the sandbox cold-boots
+        from its filesystem on resume (aligned with e2b).
+        """
+        body: dict[str, object] = {"timeout": _checked_timeout(timeout)}
+        if memory is not None:
+            body["memory"] = memory
         payload = self._transport.request(
             "POST",
             f"/sandboxes/{_id(sandbox_id)}/connect",
-            json_body={"timeout": _checked_timeout(timeout)},
+            json_body=body,
         )
         info, connection = _sandbox_payload(payload)
         return Sandbox(
@@ -183,10 +197,14 @@ class AsyncSandboxes:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        auto_pause_memory: bool | None = None,
     ) -> AsyncSandbox:
         """Create a sandbox from a template and return its handle.
 
         The handle carries a live envd connection with fresh credentials.
+        ``auto_pause_memory=False`` persists only the filesystem when the
+        sandbox auto-pauses on timeout; it cannot be combined with
+        ``lifecycle.auto_resume`` (aligned with e2b).
         """
         payload = await self._transport.request(
             "POST",
@@ -199,6 +217,7 @@ class AsyncSandboxes:
                 build_id,
                 lifecycle,
                 network,
+                auto_pause_memory,
             ),
         )
         info, connection = _sandbox_payload(payload)
@@ -211,12 +230,21 @@ class AsyncSandboxes:
             owns_control=self._owns_control,
         )
 
-    async def connect(self, sandbox_id: str, *, timeout: int = 300) -> AsyncSandbox:
-        """Fetch Gateway credentials, resuming a paused sandbox when needed."""
+    async def connect(
+        self, sandbox_id: str, *, timeout: int = 300, memory: bool | None = None
+    ) -> AsyncSandbox:
+        """Fetch Gateway credentials, resuming a paused sandbox when needed.
+
+        ``memory=False`` skips the memory snapshot: the sandbox cold-boots
+        from its filesystem on resume (aligned with e2b).
+        """
+        body: dict[str, object] = {"timeout": _checked_timeout(timeout)}
+        if memory is not None:
+            body["memory"] = memory
         payload = await self._transport.request(
             "POST",
             f"/sandboxes/{_id(sandbox_id)}/connect",
-            json_body={"timeout": _checked_timeout(timeout)},
+            json_body=body,
         )
         info, connection = _sandbox_payload(payload)
         return AsyncSandbox(
@@ -356,6 +384,7 @@ class Sandbox:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        auto_pause_memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -384,6 +413,7 @@ class Sandbox:
                 build_id=build_id,
                 lifecycle=lifecycle,
                 network=network,
+                auto_pause_memory=auto_pause_memory,
             )
         except BaseException:
             transport.close()
@@ -396,6 +426,7 @@ class Sandbox:
         sandbox_id: str,
         *,
         timeout: int = 300,
+        memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -416,7 +447,7 @@ class Sandbox:
                 config.request_timeout,
                 gateway_url=config.gateway_url,
                 owns_control=True,
-            ).connect(sandbox_id, timeout=timeout)
+            ).connect(sandbox_id, timeout=timeout, memory=memory)
         except BaseException:
             transport.close()
             raise
@@ -482,12 +513,19 @@ class Sandbox:
         self._info = replace(self._info, state=SandboxState.PAUSED)
         self._close_gateway()
 
-    def resume(self, *, timeout: int = 300) -> Sandbox:
-        """Resume a paused sandbox and replace this handle's previous connect token."""
+    def resume(self, *, timeout: int = 300, memory: bool | None = None) -> Sandbox:
+        """Resume a paused sandbox and replace this handle's previous connect token.
+
+        ``memory=False`` cold-boots from the filesystem snapshot instead of
+        restoring the memory snapshot (aligned with e2b).
+        """
+        body: dict[str, object] = {"timeout": _checked_timeout(timeout)}
+        if memory is not None:
+            body["memory"] = memory
         payload = self._control.request(
             "POST",
             f"/sandboxes/{_id(self.sandbox_id)}/resume",
-            json_body={"timeout": _checked_timeout(timeout)},
+            json_body=body,
         )
         info, connection = _sandbox_payload(payload)
         self._close_gateway()
@@ -653,6 +691,7 @@ class AsyncSandbox:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        auto_pause_memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -681,6 +720,7 @@ class AsyncSandbox:
                 build_id=build_id,
                 lifecycle=lifecycle,
                 network=network,
+                auto_pause_memory=auto_pause_memory,
             )
         except BaseException:
             await transport.close()
@@ -693,6 +733,7 @@ class AsyncSandbox:
         sandbox_id: str,
         *,
         timeout: int = 300,
+        memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -713,7 +754,7 @@ class AsyncSandbox:
                 config.request_timeout,
                 gateway_url=config.gateway_url,
                 owns_control=True,
-            ).connect(sandbox_id, timeout=timeout)
+            ).connect(sandbox_id, timeout=timeout, memory=memory)
         except BaseException:
             await transport.close()
             raise
@@ -775,12 +816,19 @@ class AsyncSandbox:
         self._info = replace(self._info, state=SandboxState.PAUSED)
         await self._close_gateway()
 
-    async def resume(self, *, timeout: int = 300) -> AsyncSandbox:
-        """Resume a paused sandbox and replace this handle's previous connect token."""
+    async def resume(self, *, timeout: int = 300, memory: bool | None = None) -> AsyncSandbox:
+        """Resume a paused sandbox and replace this handle's previous connect token.
+
+        ``memory=False`` cold-boots from the filesystem snapshot instead of
+        restoring the memory snapshot (aligned with e2b).
+        """
+        body: dict[str, object] = {"timeout": _checked_timeout(timeout)}
+        if memory is not None:
+            body["memory"] = memory
         payload = await self._control.request(
             "POST",
             f"/sandboxes/{_id(self.sandbox_id)}/resume",
-            json_body={"timeout": _checked_timeout(timeout)},
+            json_body=body,
         )
         info, connection = _sandbox_payload(payload)
         await self._close_gateway()
@@ -922,6 +970,7 @@ def _create_body(
     build_id: str | None,
     lifecycle: SandboxLifecycle | None,
     network: Mapping[str, bool] | None = None,
+    auto_pause_memory: bool | None = None,
 ) -> dict[str, object]:
     if not template.strip():
         raise ValueError("template must not be blank")
@@ -931,6 +980,12 @@ def _create_body(
         "metadata": dict(metadata or {}),
         "envVars": dict(envs or {}),
     }
+    if auto_pause_memory is not None:
+        # Aligned with e2b: false persists only the filesystem and cannot be
+        # combined with autoResume.
+        if auto_pause_memory is False and lifecycle is not None and lifecycle.auto_resume:
+            raise ValueError("auto_pause_memory=False cannot be combined with auto_resume")
+        body["autoPauseMemory"] = auto_pause_memory
     if build_id:
         body["buildID"] = build_id
     if lifecycle is not None:
@@ -959,14 +1014,21 @@ def _create_body(
     return body
 
 
-def _pause_body(memory: bool | None, mode: str | None) -> dict[str, bool] | None:
-    if memory is False or mode == "filesystem":
-        raise ValueError("Only full memory snapshots are supported")
-    if memory is not None and not isinstance(memory, bool):
-        raise ValueError("memory must be a boolean")
-    if mode is not None and mode != "full":
-        raise ValueError("mode must be full")
-    return {"memory": True} if memory is not None or mode is not None else None
+def _pause_body(
+    memory: bool | None, mode: Literal["full", "filesystem"] | None
+) -> dict[str, object] | None:
+    # Aligned with e2b: mode="filesystem" (or memory=False) persists only the
+    # filesystem; resume cold-boots from disk and running processes are lost.
+    if mode is not None and mode not in ("full", "filesystem"):
+        raise ValueError("mode must be 'full' or 'filesystem'")
+    if memory is False and mode == "full":
+        raise ValueError("memory=False requires mode='filesystem'")
+    body: dict[str, object] = {}
+    if memory is not None:
+        body["memory"] = memory
+    if mode is not None:
+        body["mode"] = mode
+    return body or None
 
 
 def _sandbox_payload(value: object) -> tuple[SandboxInfo, SandboxConnection]:

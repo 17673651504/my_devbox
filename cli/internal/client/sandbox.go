@@ -5,7 +5,9 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/huaweicloud/devspace-devbox/cli/internal/api/rest/manager"
@@ -94,8 +96,19 @@ func (c *Client) DeleteSandbox(ctx context.Context, sandboxID string) error {
 }
 
 // PauseSandbox pauses a running sandbox.
-func (c *Client) PauseSandbox(ctx context.Context, sandboxID string) error {
-	resp, err := c.manager.PauseSandboxWithResponse(ctx, sandboxID)
+func (c *Client) PauseSandbox(ctx context.Context, sandboxID string, body *manager.PauseSandboxJSONBody) error {
+	var err error
+	var resp *manager.PauseSandboxResponse
+	if body != nil {
+		data, marshalErr := json.Marshal(body)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		resp, err = c.manager.PauseSandboxWithBodyWithResponse(
+			ctx, sandboxID, "application/json", bytes.NewReader(data))
+	} else {
+		resp, err = c.manager.PauseSandboxWithResponse(ctx, sandboxID)
+	}
 	if err != nil {
 		return err
 	}

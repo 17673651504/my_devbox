@@ -62,6 +62,10 @@ type Error struct {
 
 // NewSandbox defines model for NewSandbox.
 type NewSandbox struct {
+	// AutoPauseMemory The snapshot kind taken when the sandbox auto-pauses on
+	// timeout; false persists only the filesystem and cannot be combined with
+	// autoResume.
+	AutoPauseMemory *bool `json:"autoPauseMemory,omitempty"`
 	// BuildID Optional pinned build; defaults to the latest build of the selected template.
 	BuildID    *string            `json:"buildID,omitempty"`
 	EnvVars    *map[string]string `json:"envVars,omitempty"`
@@ -149,7 +153,17 @@ type Template struct {
 
 // TimeoutOption defines model for TimeoutOption.
 type TimeoutOption struct {
-	Timeout *int32 `json:"timeout,omitempty"`
+	Timeout *int32  `json:"timeout,omitempty"`
+	Memory  *bool   `json:"memory,omitempty"`
+	Mode    *string `json:"mode,omitempty"`
+}
+
+// PauseSandboxJSONBody defines the optional pause request body: the snapshot
+// kind taken of the sandbox. memory=false (or mode="filesystem") persists only
+// the filesystem; the sandbox cold-boots on resume.
+type PauseSandboxJSONBody struct {
+	Memory *bool   `json:"memory,omitempty"`
+	Mode   *string `json:"mode,omitempty"`
 }
 
 // SandboxID defines model for SandboxID.
@@ -312,6 +326,10 @@ type ClientInterface interface {
 	// PauseSandbox performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request.
 	PauseSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// PauseSandboxWithBody performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request,
+	// with any type of body and a specified content type.
+	PauseSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RefreshSandboxWithBody performs a POST /sandboxes/{sandboxID}/refreshes (the `RefreshSandbox` operationId) request,
 	// with any type of body and a specified content type.
 	RefreshSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -451,6 +469,20 @@ func (c *Client) ConnectSandbox(ctx context.Context, sandboxID SandboxID, body C
 // PauseSandbox performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request.
 func (c *Client) PauseSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPauseSandboxRequest(c.Server, sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PauseSandboxWithBody performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) PauseSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseSandboxRequestWithBody(c.Server, sandboxID, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -791,6 +823,26 @@ func NewPauseSandboxRequest(server string, sandboxID SandboxID) (*http.Request, 
 	return req, nil
 }
 
+// NewPauseSandboxRequestWithBody generates requests with any type of body.
+func NewPauseSandboxRequestWithBody(server string, sandboxID SandboxID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "sandboxID", sandboxID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := newOperationRequest(server, http.MethodPost, fmt.Sprintf("/sandboxes/%s/pause", pathParam0), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+	return req, nil
+}
+
 // NewRefreshSandboxRequest calls the generic RefreshSandbox builder with application/json body
 func NewRefreshSandboxRequest(server string, sandboxID SandboxID, body RefreshSandboxJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -969,6 +1021,12 @@ type ClientWithResponsesInterface interface {
 	// ConnectSandboxWithResponse performs a POST /sandboxes/{sandboxID}/connect (the `ConnectSandbox` operationId) request.
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	ConnectSandboxWithResponse(ctx context.Context, sandboxID SandboxID, body ConnectSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*ConnectSandboxResponse, error)
+
+	// PauseSandboxWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	PauseSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error)
 
 	// PauseSandboxWithResponse performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request.
 	//
@@ -1663,6 +1721,18 @@ func (c *ClientWithResponses) ConnectSandboxWithResponse(ctx context.Context, sa
 // Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) PauseSandboxWithResponse(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error) {
 	rsp, err := c.PauseSandbox(ctx, sandboxID, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseSandboxResponse(rsp)
+}
+
+// PauseSandboxWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) PauseSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error) {
+	rsp, err := c.PauseSandboxWithBody(ctx, sandboxID, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

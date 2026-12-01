@@ -98,6 +98,7 @@ Git 的 clone/pull/push 默认 `timeoutMs=300000`。PTY 和目录监听不设总
 `isRunning()` 查询管理面状态，不是数据面探活；过期清理期间，状态可能短暂滞后。
 
 `pause()` 保留内存和磁盘并关闭当前数据面连接；`resume({ timeout: 300 })` 恢复同一沙箱并用响应中的新 `connectToken` 覆盖暂停前的 Token，返回当前对象。
+对齐 e2b 的快照类型：`pause({ mode: 'filesystem' })` / `pause({ memory: false })` 只保存文件系统，`resume({ timeout: 300, memory: false })` 或 `connect(id, { memory: false })` 冷启动（从文件系统快照恢复，丢失运行中的进程）。
 Manager 不自动过期清理暂停记录，目前仅支持原节点恢复；实际恢复仍依赖节点、快照和隧道可用。已有命令/PTY/监听句柄应在暂停前断开，恢复后按 PID 重新连接或重新建立监听，SDK 不自动重放命令。
 SDK 的生命周期时长参数接受 10–86400 秒。创建时可传
 `lifecycle: { onTimeout: "pause", autoResume: true }`，让超时行为改为内存快照暂停。

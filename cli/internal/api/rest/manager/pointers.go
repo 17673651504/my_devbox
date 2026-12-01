@@ -16,6 +16,9 @@ func PInt(v int32) *int {
 // PInt32 returns a pointer to v.
 func PInt32(v int32) *int32 { return &v }
 
+// PBool returns a pointer to v.
+func PBool(v bool) *bool { return &v }
+
 // PString returns a pointer to s.
 func PString(s string) *string { return &s }
 

@@ -290,10 +290,12 @@ def test_create_uses_manager_contract() -> None:
 
 @pytest.mark.parametrize("public", [True, False])
 def test_create_network_and_full_pause(public: bool) -> None:
+    pauses: list[object] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         if request.url.path.endswith("/pause"):
-            assert body == {"memory": True}
+            pauses.append(body)
             return httpx.Response(204)
         assert body["network"] == {"allowPublicTraffic": public}
         return httpx.Response(201, json=connection_response())
@@ -301,8 +303,83 @@ def test_create_network_and_full_pause(public: bool) -> None:
     with client(handler) as api:
         sandbox = api.sandboxes.create(network={"allow_public_traffic": public})
         sandbox.pause(mode="full")
-        with pytest.raises(ValueError, match="full memory"):
-            sandbox.pause(memory=False)
+        sandbox.pause(memory=False)
+    assert pauses == [{"mode": "full"}, {"memory": False}]
+
+
+def test_pause_rejects_inconsistent_snapshot_kind() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        sandbox = api.sandboxes.create()
+        with pytest.raises(ValueError, match="mode must be"):
+            sandbox.pause(mode="invalid")  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="filesystem"):
+            sandbox.pause(memory=False, mode="full")
+
+
+def test_create_serializes_auto_pause_memory() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        api.sandboxes.create(auto_pause_memory=False)
+        api.sandboxes.create(auto_pause_memory=True)
+    bodies = [json.loads(r.content) for r in captured]
+    assert bodies[0]["autoPauseMemory"] is False
+    assert bodies[1]["autoPauseMemory"] is True
+
+
+def test_create_rejects_filesystem_auto_pause_with_auto_resume() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api, pytest.raises(ValueError, match="auto_resume"):
+        api.sandboxes.create(
+            lifecycle=SandboxLifecycle(on_timeout="pause", auto_resume=True),
+            auto_pause_memory=False,
+        )
+
+
+def test_resume_and_connect_accept_memory() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(("/resume", "/connect")):
+            captured.append(request)
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        sandbox = api.sandboxes.create()
+        sandbox.resume(memory=False)
+        api.sandboxes.connect("sbx_123", memory=False)
+    bodies = [json.loads(r.content) for r in captured]
+    assert bodies[0] == {"timeout": 300, "memory": False}
+    assert bodies[1] == {"timeout": 300, "memory": False}
+
+
+@pytest.mark.asyncio
+async def test_async_resume_and_connect_accept_memory() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(("/resume", "/connect")):
+            captured.append(request)
+        return httpx.Response(201, json=connection_response())
+
+    api = AsyncDevBox(
+        api_key="secret", api_url="https://api.test", http_transport=httpx.MockTransport(handler)
+    )
+    sandbox = await api.sandboxes.create()
+    await sandbox.resume(memory=False)
+    await api.sandboxes.connect("sbx_123", memory=False)
+    bodies = [json.loads(r.content) for r in captured]
+    assert bodies[0] == {"timeout": 300, "memory": False}
+    assert bodies[1] == {"timeout": 300, "memory": False}
 
 
 def test_create_serializes_auto_resume_lifecycle() -> None:

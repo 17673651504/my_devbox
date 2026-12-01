@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DevBox } from '../src/client.js';
 import { ConflictError, ProtocolError } from '../src/errors.js';
 import { parseConnection, SandboxState } from '../src/models.js';
+import { Sandbox } from '../src/sandbox.js';
 import { connectBody, mockAgent, sandboxResponse } from './helpers.js';
 
 describe('sandboxes', () => {
@@ -19,14 +20,15 @@ describe('sandboxes', () => {
   it.each([true, false])('serializes public traffic %s and full pause', async (publicTraffic) => {
     agent = mockAgent();
     const pool = agent.get('https://manager.example.test');
+    const pauses: unknown[] = [];
     pool.intercept({ path: '/sandboxes', method: 'POST' }).reply(({ body }) => {
       expect(JSON.parse(String(body)).network).toEqual({ allowPublicTraffic: publicTraffic });
       return { statusCode: 201, data: sandboxResponse };
     });
     pool.intercept({ path: '/sandboxes/sbx-1/pause', method: 'POST' }).reply(({ body }) => {
-      expect(JSON.parse(String(body))).toEqual({ memory: true });
+      pauses.push(JSON.parse(String(body)));
       return { statusCode: 204 };
-    });
+    }).persist();
     const client = new DevBox({
       apiKey: 'key',
       apiUrl: 'https://manager.example.test',
@@ -37,8 +39,77 @@ describe('sandboxes', () => {
         network: { allowPublicTraffic: publicTraffic },
       });
       await sandbox.pause({ mode: 'full' });
-      await expect(sandbox.pause({ memory: false })).rejects.toThrow('full memory');
+      await sandbox.pause({ memory: false });
+      expect(pauses).toEqual([{ mode: 'full' }, { memory: false }]);
+      await expect(
+        sandbox.pause({ mode: 'invalid' as unknown as 'full' }),
+      ).rejects.toThrow('mode must be');
+      await expect(sandbox.pause({ memory: false, mode: 'full' })).rejects.toThrow(
+        "memory=false requires mode='filesystem'",
+      );
       agent.assertNoPendingInterceptors();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('serializes autoPauseMemory on create', async () => {
+    agent = mockAgent();
+    const pool = agent.get('https://manager.example.test');
+    const bodies: unknown[] = [];
+    pool.intercept({ path: '/sandboxes', method: 'POST' }).reply(({ body }) => {
+      bodies.push(JSON.parse(String(body)));
+      return { statusCode: 201, data: sandboxResponse };
+    }).persist();
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    try {
+      await client.sandboxes.create('default', { autoPauseMemory: false });
+      await client.sandboxes.create('default', { autoPauseMemory: true });
+      expect(bodies[0]).toMatchObject({ autoPauseMemory: false });
+      expect(bodies[1]).toMatchObject({ autoPauseMemory: true });
+      await expect(
+        client.sandboxes.create('default', {
+          lifecycle: { onTimeout: 'pause', autoResume: true },
+          autoPauseMemory: false,
+        }),
+      ).rejects.toThrow('autoPauseMemory=false cannot be combined');
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('serializes memory on connect and resume', async () => {
+    agent = mockAgent();
+    const manager = agent.get('https://manager.example.test');
+    const bodies: unknown[] = [];
+    manager.intercept({ path: '/sandboxes', method: 'POST' }).reply(201, sandboxResponse);
+    manager.intercept({ path: '/sandboxes/sbx-1/connect', method: 'POST' }).reply(({ body }) => {
+      bodies.push(JSON.parse(String(body)));
+      return { statusCode: 200, data: sandboxResponse };
+    });
+    manager.intercept({ path: '/sandboxes/sbx-1/resume', method: 'POST' }).reply(({ body }) => {
+      bodies.push(JSON.parse(String(body)));
+      return { statusCode: 201, data: sandboxResponse };
+    });
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    try {
+      const sandbox = await Sandbox.connect('sbx-1', {
+        apiKey: 'key',
+        apiUrl: 'https://manager.example.test',
+        dispatcher: agent,
+        memory: false,
+      });
+      await sandbox.resume({ memory: false });
+      expect(bodies[0]).toEqual({ timeout: 300, memory: false });
+      expect(bodies[1]).toEqual({ timeout: 300, memory: false });
     } finally {
       await client.close();
     }

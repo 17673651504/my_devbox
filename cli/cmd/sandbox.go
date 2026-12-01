@@ -42,6 +42,7 @@ var (
 	sandboxCreateDetach             bool
 	sandboxCreateCwd                string
 	sandboxCreateUser               string
+	sandboxCreateAutoPauseMemory    bool
 )
 
 // sandboxCreateCmd implements `devbox sandbox create <templateID|alias>`, corresponding to POST /sandboxes.
@@ -88,6 +89,14 @@ func buildCreateRequest(cmd *cobra.Command, templateID string) (manager.NewSandb
 		req.Lifecycle = &manager.SandboxLifecycle{OnTimeout: ot, AutoResume: sandboxCreateAutoResume}
 	} else if cmd.Flags().Changed("lifecycle.autoresume") {
 		return req, nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.AutoResumeRequires))
+	}
+	// Aligned with e2b: autoPauseMemory=false persists only the filesystem and
+	// cannot be combined with autoResume.
+	if cmd.Flags().Changed("lifecycle.autopausememory") {
+		if sandboxCreateAutoResume && !sandboxCreateAutoPauseMemory {
+			return req, nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.AutoPauseMemoryConflict))
+		}
+		req.AutoPauseMemory = manager.PBool(sandboxCreateAutoPauseMemory)
 	}
 
 	// Only submitted when the user explicitly passes the flag; omitted otherwise.
@@ -480,7 +489,16 @@ func runSandboxKill(cmd *cobra.Command, args []string) error {
 }
 
 // sandboxResumeCmd's flag bound variables.
-var sandboxResumeTimeout int32
+var (
+	sandboxResumeTimeout int32
+	sandboxResumeMemory  bool
+)
+
+// sandboxPauseCmd's flag bound variables.
+var (
+	sandboxPauseMemory bool
+	sandboxPauseMode   string
+)
 
 // sandboxPauseCmd implements `devbox sandbox pause <sandboxID>`, corresponding to POST /sandboxes/{id}/pause.
 var sandboxPauseCmd = &cobra.Command{
@@ -491,16 +509,31 @@ var sandboxPauseCmd = &cobra.Command{
 	RunE:    runError(runSandboxPause),
 }
 
-// runSandboxPause pauses one sandbox.
+// runSandboxPause pauses one sandbox; --memory/--mode select the snapshot
+// kind (aligned with e2b: --memory=false or --mode filesystem persists only
+// the filesystem and the sandbox cold-boots on resume).
 func runSandboxPause(cmd *cobra.Command, args []string) error {
 	if err := helpers.ValidateSandboxID(args[0]); err != nil {
 		return err
+	}
+	if sandboxPauseMode != "" && sandboxPauseMode != "full" && sandboxPauseMode != "filesystem" {
+		return fmt.Errorf(i18n.T(i18n.Msg.Sandbox.InvalidPauseMode), sandboxPauseMode)
+	}
+	var body *manager.PauseSandboxJSONBody
+	if cmd.Flags().Changed("memory") || cmd.Flags().Changed("mode") {
+		body = &manager.PauseSandboxJSONBody{}
+		if cmd.Flags().Changed("memory") {
+			body.Memory = manager.PBool(sandboxPauseMemory)
+		}
+		if cmd.Flags().Changed("mode") {
+			body.Mode = manager.PString(sandboxPauseMode)
+		}
 	}
 	c, err := newClient()
 	if err != nil {
 		return err
 	}
-	if err := c.PauseSandbox(cmd.Context(), args[0]); err != nil {
+	if err := c.PauseSandbox(cmd.Context(), args[0], body); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.Paused)+"\n", args[0])
@@ -560,6 +593,11 @@ func runSandboxResume(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Aligned with e2b: --memory=false cold-boots from the filesystem snapshot
+	// instead of restoring the memory snapshot.
+	if cmd.Flags().Changed("memory") {
+		opt.Memory = manager.PBool(sandboxResumeMemory)
+	}
 	_, err = c.ResumeSandbox(cmd.Context(), args[0], opt)
 	if err != nil {
 		return translateTunnelError(err, args[0])
@@ -575,6 +613,7 @@ var (
 	sandboxConnectCwd     string
 	sandboxConnectEnv     []string
 	sandboxConnectUser    string
+	sandboxConnectMemory  bool
 )
 
 // sandboxConnectCmd implements `devbox sandbox connect <sandboxID>`, corresponding to POST /sandboxes/{id}/connect.
@@ -595,6 +634,11 @@ func runSandboxConnect(cmd *cobra.Command, args []string) error {
 	c, opt, err := prepareSandboxRef(cmd, args, sandboxConnectTimeout)
 	if err != nil {
 		return err
+	}
+	// Aligned with e2b: --memory=false cold-boots from the filesystem snapshot
+	// instead of restoring the memory snapshot.
+	if cmd.Flags().Changed("memory") {
+		opt.Memory = manager.PBool(sandboxConnectMemory)
 	}
 	sb, err := c.ConnectSandbox(cmd.Context(), args[0], opt)
 	if err != nil {
@@ -823,6 +867,8 @@ func registerSandboxCreateFlags() {
 		i18n.T(i18n.Msg.Sandbox.FlagAutoResume))
 	sandboxCreateCmd.Flags().BoolVar(&sandboxCreateNetworkAllowPublic, "network.allow-public-traffic", false,
 		i18n.T(i18n.Msg.Sandbox.FlagNetworkPublic))
+	sandboxCreateCmd.Flags().BoolVar(&sandboxCreateAutoPauseMemory, "lifecycle.autopausememory", false,
+		i18n.T(i18n.Msg.Sandbox.FlagAutoPauseMemory))
 	sandboxCreateCmd.Flags().BoolVarP(&sandboxCreateDetach, "detach", "d", false,
 		i18n.T(i18n.Msg.Sandbox.FlagDetach))
 	addSessionFlags(sandboxCreateCmd.Flags(), &sandboxCreateCwd, &sandboxCreateEnv,
@@ -872,9 +918,18 @@ func registerSandboxKillFlags() {
 func registerSandboxSessionFlags() {
 	sandboxResumeCmd.Flags().Int32VarP(&sandboxResumeTimeout, "timeout", "t", 0,
 		i18n.T(i18n.Msg.Sandbox.FlagTimeoutKeep))
+	sandboxResumeCmd.Flags().BoolVar(&sandboxResumeMemory, "memory", false,
+		i18n.T(i18n.Msg.Sandbox.FlagMemory))
+
+	sandboxPauseCmd.Flags().BoolVar(&sandboxPauseMemory, "memory", false,
+		i18n.T(i18n.Msg.Sandbox.FlagPauseMemory))
+	sandboxPauseCmd.Flags().StringVar(&sandboxPauseMode, "mode", "",
+		i18n.T(i18n.Msg.Sandbox.FlagPauseMode))
 
 	sandboxConnectCmd.Flags().Int32VarP(&sandboxConnectTimeout, "timeout", "t", 0,
 		i18n.T(i18n.Msg.Sandbox.FlagTimeoutKeep))
+	sandboxConnectCmd.Flags().BoolVar(&sandboxConnectMemory, "memory", false,
+		i18n.T(i18n.Msg.Sandbox.FlagMemory))
 	addSessionFlags(sandboxConnectCmd.Flags(), &sandboxConnectCwd, &sandboxConnectEnv,
 		i18n.Msg.Sandbox.FlagEnvTerm, &sandboxConnectUser)
 
