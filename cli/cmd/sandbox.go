@@ -344,6 +344,20 @@ func printMetricLine(w io.Writer, p *manager.SandboxMetricsPoint) {
 	)
 }
 
+// metricsJSONPoint mirrors e2b's JSON output: exactly the 8 E2B-compatible
+// fields, timestamp first in ISO format. Devbox extensions (cpuPossible,
+// cpuTarget, envdVersion, ...) are omitted from the CLI display.
+type metricsJSONPoint struct {
+	Timestamp  string  `json:"timestamp"`
+	CpuUsedPct float32 `json:"cpuUsedPct"`
+	CpuCount   int32   `json:"cpuCount"`
+	MemUsed    int64   `json:"memUsed"`
+	MemTotal   int64   `json:"memTotal"`
+	MemCache   int64   `json:"memCache"`
+	DiskUsed   int64   `json:"diskUsed"`
+	DiskTotal  int64   `json:"diskTotal"`
+}
+
 // printMetricsPoints renders samples in e2b's format: a one-time header, then
 // one line per sample (pretty) or one JSON object per line (json).
 func printMetricsPoints(cmd *cobra.Command, points []manager.SandboxMetricsPoint) {
@@ -351,12 +365,20 @@ func printMetricsPoints(cmd *cobra.Command, points []manager.SandboxMetricsPoint
 	if out(cmd) == output.FormatJSON {
 		for i := range points {
 			p := &points[i]
-			data, err := json.Marshal(p)
+			data, err := json.Marshal(metricsJSONPoint{
+				Timestamp:  p.Timestamp.UTC().Format("2006-01-02T15:04:05.000Z"),
+				CpuUsedPct: p.CpuUsedPct,
+				CpuCount:   p.CpuCount,
+				MemUsed:    p.MemUsed,
+				MemTotal:   p.MemTotal,
+				MemCache:   p.MemCache,
+				DiskUsed:   p.DiskUsed,
+				DiskTotal:  p.DiskTotal,
+			})
 			if err != nil {
 				continue
 			}
-			_, _ = fmt.Fprintf(w, "{\"timestamp\":%q,%s\n",
-				p.Timestamp.UTC().Format(time.RFC3339Nano), string(data[1:]))
+			_, _ = fmt.Fprintln(w, string(data))
 		}
 		return
 	}
