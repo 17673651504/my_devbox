@@ -524,7 +524,7 @@ describe("sandbox metrics", () => {
     envdVersion: "0.3.0",
   };
 
-  it("fetches the historical series with optional time bounds", async () => {
+  it("fetches the historical series", async () => {
     agent = mockAgent();
     const manager = agent.get("https://manager.example.test");
     manager
@@ -532,7 +532,7 @@ describe("sandbox metrics", () => {
       .reply(201, sandboxResponse);
     manager
       .intercept({
-        path: "/sandboxes/sbx-1/metrics?start=1000&end=2000",
+        path: "/sandboxes/sbx-1/metrics",
         method: "GET",
       })
       .reply(200, [metricsPoint]);
@@ -543,7 +543,7 @@ describe("sandbox metrics", () => {
     });
     try {
       const sandbox = await client.sandboxes.connect("sbx-1");
-      const series = await sandbox.getMetrics({ start: 1000, end: 2000 });
+      const series = await sandbox.getMetrics();
       expect(series).toHaveLength(1);
       const point = series.at(0);
       if (!point) throw new Error("expected one metrics point");
@@ -553,27 +553,6 @@ describe("sandbox metrics", () => {
       expect(point.cpuPossible).toBe(2);
       expect(point.cpuWritePendingMs).toBe(0);
       expect(point.envdVersion).toBe("0.3.0");
-      agent.assertNoPendingInterceptors();
-    } finally {
-      await client.close();
-    }
-  });
-
-  it("converts Date bounds to Unix seconds and omits absent bounds", async () => {
-    agent = mockAgent();
-    const manager = agent.get("https://manager.example.test");
-    manager
-      .intercept({ path: "/sandboxes/sbx-1/connect", method: "POST" })
-      .reply(201, sandboxResponse);
-    manager.intercept({ path: "/sandboxes/sbx-1/metrics", method: "GET" }).reply(200, []);
-    const client = new DevBox({
-      apiKey: "key",
-      apiUrl: "https://manager.example.test",
-      dispatcher: agent,
-    });
-    try {
-      const sandbox = await client.sandboxes.connect("sbx-1");
-      await sandbox.getMetrics();
       agent.assertNoPendingInterceptors();
     } finally {
       await client.close();

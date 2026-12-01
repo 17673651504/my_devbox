@@ -318,9 +318,9 @@ func runSandboxInfo(cmd *cobra.Command, args []string) error {
 
 // sandboxMetricsCmd's flag bound variables.
 var (
-	sandboxMetricsStart  string
-	sandboxMetricsEnd    string
+	sandboxMetricsFollow bool
 	sandboxMetricsFormat string
+	metricsPollInterval  = 5 * time.Second
 )
 
 // sandboxMetricsCmd implements `devbox sandbox metrics <sandboxID>`, corresponding to
@@ -333,70 +333,89 @@ var sandboxMetricsCmd = &cobra.Command{
 	RunE:    runError(runSandboxMetrics),
 }
 
-// metricsTime parses a --start/--end flag value: Unix seconds or RFC3339.
-func metricsTime(value string) (*int64, error) {
-	if value == "" {
-		return nil, nil
+// metricsPointRow renders one metrics point as a table row.
+func metricsPointRow(p *manager.SandboxMetricsPoint) []string {
+	return []string{
+		output.FormatTimePtr(p.Timestamp),
+		strconv.FormatInt(p.TimestampUnix, 10),
+		strconv.FormatFloat(float64(p.CpuUsedPct), 'f', -1, 32),
+		strconv.Itoa(int(p.CpuCount)),
+		strconv.FormatInt(p.MemUsed, 10),
+		strconv.FormatInt(p.MemTotal, 10),
+		strconv.FormatInt(p.DiskUsed, 10),
+		strconv.FormatInt(p.DiskTotal, 10),
 	}
-	if secs, err := strconv.ParseInt(value, 10, 64); err == nil {
-		return &secs, nil
-	}
-	t, err := time.Parse(time.RFC3339, value)
-	if err != nil {
-		return nil, fmt.Errorf(i18n.T(i18n.Msg.Sandbox.MetricsInvalidTime), value)
-	}
-	secs := t.Unix()
-	return &secs, nil
 }
 
-// runSandboxMetrics fetches the historical metrics series and prints a table
-// (one row per 5s sample) or JSON.
-func runSandboxMetrics(cmd *cobra.Command, args []string) error {
-	if err := helpers.ValidateSandboxID(args[0]); err != nil {
-		return err
-	}
-	start, err := metricsTime(sandboxMetricsStart)
-	if err != nil {
-		return err
-	}
-	end, err := metricsTime(sandboxMetricsEnd)
-	if err != nil {
-		return err
-	}
-	c, err := newClient()
-	if err != nil {
-		return err
-	}
-	points, err := c.GetSandboxMetrics(cmd.Context(), args[0], &manager.GetSandboxMetricsParams{
-		Start: start,
-		End:   end,
-	})
-	if err != nil {
-		return err
-	}
-	if len(points) == 0 && out(cmd) == output.FormatText {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.MetricsEmpty))
-		return nil
-	}
+func printMetricsPoints(cmd *cobra.Command, points []manager.SandboxMetricsPoint) error {
 	rows := make([][]string, 0, len(points))
 	for i := range points {
-		p := &points[i]
-		rows = append(rows, []string{
-			output.FormatTimePtr(p.Timestamp),
-			strconv.FormatInt(p.TimestampUnix, 10),
-			strconv.FormatFloat(float64(p.CpuUsedPct), 'f', -1, 32),
-			strconv.Itoa(int(p.CpuCount)),
-			strconv.FormatInt(p.MemUsed, 10),
-			strconv.FormatInt(p.MemTotal, 10),
-			strconv.FormatInt(p.DiskUsed, 10),
-			strconv.FormatInt(p.DiskTotal, 10),
-		})
+		rows = append(rows, metricsPointRow(&points[i]))
 	}
 	return output.Print(cmd.OutOrStdout(), out(cmd), output.Spec{
 		JSON:    points,
 		Headers: []string{"TIMESTAMP", "UNIX", "CPU(%)", "VCPUS", "MEM USED", "MEM TOTAL", "DISK USED", "DISK TOTAL"},
 		Rows:    rows,
 	})
+}
+
+// runSandboxMetrics fetches the historical metrics series and prints a table
+// (one row per sample) or JSON. Aligned with e2b: --follow keeps streaming new
+// samples until the sandbox stops running; each poll resumes from the last
+// seen timestamp.
+func runSandboxMetrics(cmd *cobra.Command, args []string) error {
+	if err := helpers.ValidateSandboxID(args[0]); err != nil {
+		return err
+	}
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	points, err := c.GetSandboxMetrics(cmd.Context(), args[0], nil)
+	if err != nil {
+		return err
+	}
+	if err := printMetricsPoints(cmd, points); err != nil {
+		return err
+	}
+	if !sandboxMetricsFollow {
+		return nil
+	}
+
+	// Aligned with e2b --follow: keep polling for new samples until the
+	// sandbox stops running, resuming from the last seen timestamp.
+	var last time.Time
+	for _, p := range points {
+		if p.Timestamp != nil && p.Timestamp.After(last) {
+			last = *p.Timestamp
+		}
+	}
+	for {
+		time.Sleep(metricsPollInterval)
+		sbx, err := c.GetSandbox(cmd.Context(), args[0])
+		if err != nil {
+			return err
+		}
+		if sbx.State != manager.Running {
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.MetricsFollowStopped))
+			return nil
+		}
+		start := last.Unix()
+		points, err := c.GetSandboxMetrics(cmd.Context(), args[0], &manager.GetSandboxMetricsParams{Start: &start})
+		if err != nil {
+			return err
+		}
+		fresh := make([]manager.SandboxMetricsPoint, 0, len(points))
+		for _, p := range points {
+			if p.Timestamp != nil && p.Timestamp.After(last) {
+				fresh = append(fresh, p)
+				last = *p.Timestamp
+			}
+		}
+		if err := printMetricsPoints(cmd, fresh); err != nil {
+			return err
+		}
+	}
 }
 
 // sandboxKillCmd's flag bound variables.
@@ -900,11 +919,9 @@ func registerSandboxListFlags() {
 
 // registerSandboxMetricsFlags registers the `sandbox metrics` flag set.
 func registerSandboxMetricsFlags() {
-	sandboxMetricsCmd.Flags().StringVar(&sandboxMetricsStart, "start", "",
-		i18n.T(i18n.Msg.Sandbox.FlagMetricsStart))
-	sandboxMetricsCmd.Flags().StringVar(&sandboxMetricsEnd, "end", "",
-		i18n.T(i18n.Msg.Sandbox.FlagMetricsEnd))
-	sandboxMetricsCmd.Flags().StringVarP(&sandboxMetricsFormat, "format", "f", "pretty",
+	sandboxMetricsCmd.Flags().BoolVarP(&sandboxMetricsFollow, "follow", "f", false,
+		i18n.T(i18n.Msg.Sandbox.FlagMetricsFollow))
+	sandboxMetricsCmd.Flags().StringVarP(&sandboxMetricsFormat, "format", "", "pretty",
 		i18n.T(i18n.Msg.Sandbox.FlagFormat))
 }
 

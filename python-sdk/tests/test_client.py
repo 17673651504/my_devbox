@@ -26,7 +26,6 @@ from devbox.sandbox import (
     _checked_timeout,
     _gateway_headers,
     _gateway_url,
-    _metric_timestamp,
 )
 
 
@@ -731,8 +730,6 @@ def test_sandbox_metrics_series_and_batch() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/sandboxes/sbx_123/metrics":
-            assert request.url.params.get("start") == "1000"
-            assert request.url.params.get("end") == "2000"
             return httpx.Response(200, json=[point])
         if request.url.path == "/sandboxes/metrics":
             assert request.url.params.get("sandbox_ids") == "sbx_123,sbx_456"
@@ -742,7 +739,7 @@ def test_sandbox_metrics_series_and_batch() -> None:
     with client(handler) as api:
         sandbox = api.sandboxes.create()
         try:
-            series = sandbox.get_metrics(start=1000, end=2000)
+            series = sandbox.get_metrics()
             assert len(series) == 1
             sample = series[0]
             assert sample.timestamp_unix == 1794988800
@@ -751,9 +748,6 @@ def test_sandbox_metrics_series_and_batch() -> None:
             assert sample.cpu_possible == 2
             assert sample.cpu_write_pending_ms == 0
             assert sample.envd_version == "0.3.0"
-
-            naive_start = datetime(2026, 11, 18, 8, 0)
-            assert _metric_timestamp(naive_start) == 1794988800
 
             latest = api.sandboxes.metrics(["sbx_123", "sbx_456", "sbx_123"])
             assert list(latest) == ["sbx_123"]
@@ -783,7 +777,6 @@ async def test_async_sandbox_metrics_series_and_batch() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/sandboxes/sbx_123/metrics":
-            assert request.url.params.get("start") == "1794988800"
             return httpx.Response(200, json=[point])
         if request.url.path == "/sandboxes/metrics":
             return httpx.Response(200, json={"sandboxes": {"sbx_123": point}})
@@ -794,9 +787,7 @@ async def test_async_sandbox_metrics_series_and_batch() -> None:
     ) as api:
         sandbox = await api.sandboxes.create()
         try:
-            series = await sandbox.get_metrics(
-                start=datetime(2026, 11, 18, 8, 0, tzinfo=timezone.utc)
-            )
+            series = await sandbox.get_metrics()
             assert len(series) == 1
             assert series[0].envd_version == "0.3.0"
 

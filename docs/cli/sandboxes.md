@@ -140,6 +140,26 @@ devbox sandbox refresh <sandboxID> -d 300
 | --- | --- |
 | `-d, --duration` | 存活时间延长秒数（10-86400，默认 300） |
 
+## 查看监控指标
+
+查看沙箱的历史监控指标（5 秒采样，CPU / 内存 / 磁盘）：
+
+```bash
+devbox sandbox metrics <sandboxID>
+devbox sandbox metrics <sandboxID> -f json
+```
+
+加 `--follow` 持续输出新采样，直到沙箱停止运行（Ctrl+C 退出）：
+
+```bash
+devbox sandbox metrics <sandboxID> --follow
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `-f, --follow` | 持续输出新采样，直到沙箱停止运行 |
+| `--format` | 输出格式：`pretty` 或 `json` |
+
 ## 删除沙箱
 
 删除单个或多个沙箱：

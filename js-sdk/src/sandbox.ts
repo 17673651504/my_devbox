@@ -321,18 +321,11 @@ export class Sandbox {
    * platform every 5s. Both bounds are optional (Unix seconds or Date);
    * omitting `end` defaults to "now".
    */
-  async getMetrics(
-    options: { start?: number | Date; end?: number | Date } = {},
-  ): Promise<SandboxMetrics[]> {
+  /** Returns the historical metrics series collected every 5 seconds. */
+  async getMetrics(): Promise<SandboxMetrics[]> {
     const payload = await this.#control.request(
       "GET",
       `/sandboxes/${identifier(this.sandboxId)}/metrics`,
-      {
-        params: {
-          start: metricsTimestamp(options.start),
-          end: metricsTimestamp(options.end),
-        },
-      },
     );
     return objectItems(payload).map(parseMetrics);
   }
@@ -679,17 +672,6 @@ function responseInteger(value: string, field: string): number {
     throw new ProtocolError(`DevBox response header is not an integer: ${field}`);
   }
   return parsed;
-}
-
-function metricsTimestamp(value: number | Date | undefined): number | undefined {
-  if (value === undefined) return undefined;
-  if (value instanceof Date) {
-    const ms = value.getTime();
-    if (!Number.isFinite(ms)) throw new TypeError("metrics timestamp is an invalid Date");
-    return Math.floor(ms / 1000);
-  }
-  if (!Number.isFinite(value)) throw new TypeError("metrics timestamp must be a number or Date");
-  return Math.floor(value);
 }
 
 export { contextFrom, controlTransport };

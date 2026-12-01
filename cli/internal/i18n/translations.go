@@ -290,13 +290,13 @@ func initSandboxInfoKillMessages(msgs *SandboxMessages) {
 		ZH: "查看沙箱历史监控指标（5 秒采样）",
 		EN: "show historical metrics for a sandbox (5s sampling)",
 	}
-	msgs.MetricsEmpty = Message{
-		ZH: "该时间范围内没有监控数据",
-		EN: "no metrics found for the requested range",
+	msgs.MetricsFollowStopped = Message{
+		ZH: "沙箱已停止运行，指标输出结束",
+		EN: "sandbox is no longer running; metrics output stopped",
 	}
-	msgs.MetricsInvalidTime = Message{
-		ZH: "无效的时间参数 %q（支持格式：Unix 秒或 2006-01-02T15:04:05）",
-		EN: "invalid time %q (accepted formats: Unix seconds or 2006-01-02T15:04:05)",
+	msgs.FlagMetricsFollow = Message{
+		ZH: "持续输出新采样，直到沙箱停止运行",
+		EN: "keep streaming new metrics until the sandbox stops running",
 	}
 	msgs.KillShort = Message{
 		ZH: "终止沙箱",
@@ -560,14 +560,6 @@ func initSandboxListFlagMessages(msgs *SandboxMessages) {
 	msgs.FlagFormat = Message{
 		ZH: "输出格式: pretty 或 json",
 		EN: "output format: pretty or json",
-	}
-	msgs.FlagMetricsStart = Message{
-		ZH: "起始时间（Unix 秒或 RFC3339，默认最早样本）",
-		EN: "range start (Unix seconds or RFC3339, defaults to the earliest sample)",
-	}
-	msgs.FlagMetricsEnd = Message{
-		ZH: "结束时间（Unix 秒或 RFC3339，默认当前时间）",
-		EN: "range end (Unix seconds or RFC3339, defaults to now)",
 	}
 	msgs.FlagDuration = Message{
 		ZH: "存活时间延长秒数（10-86400）",
