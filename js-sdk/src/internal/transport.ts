@@ -2,7 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-import { Agent, type Dispatcher, fetch } from 'undici';
+import { Agent, type BodyInit, type Dispatcher, fetch } from 'undici';
 import {
   AuthenticationError,
   ConflictError,
@@ -28,9 +28,11 @@ export type Query = Record<string, QueryValue>;
 
 export interface RequestOptions {
   json?: unknown;
-  body?: Uint8Array;
+  body?: Uint8Array | ReadableStream<Uint8Array>;
   params?: Query;
   headers?: Record<string, string>;
+  /** Cooperative cancellation: aborted while the request or stream is in flight. */
+  signal?: AbortSignal;
 }
 
 interface ResponseValue<T> {
@@ -171,6 +173,19 @@ export class Transport {
     }
   }
 
+  /** Sends a request and returns the raw, unread response for streaming consumption. */
+  async requestRaw(
+    method: string,
+    path: string,
+    options: RequestOptions = {},
+  ): Promise<FetchResponse> {
+    try {
+      return await this.#send(method, path, options);
+    } catch (error) {
+      throw mapTransportError(error);
+    }
+  }
+
   async requestBytes(
     method: string,
     path: string,
@@ -196,6 +211,7 @@ export class Transport {
     body: unknown,
     timeoutMs?: number,
     extraHeaders: Record<string, string> = {},
+    signal?: AbortSignal,
   ): ConnectStream {
     const stream = new ConnectStream(
       async () => {
@@ -210,16 +226,19 @@ export class Transport {
           headers['Connect-Timeout-Ms'] = String(normalizedTimeout);
         }
 
-        const signal =
-          normalizedTimeout === undefined
-            ? stream.signal
-            : AbortSignal.any([stream.signal, AbortSignal.timeout(normalizedTimeout)]);
+        const signals: AbortSignal[] = [stream.signal];
+        if (normalizedTimeout !== undefined) {
+          signals.push(AbortSignal.timeout(normalizedTimeout));
+        }
+        if (signal) {
+          signals.push(signal);
+        }
         const response = await fetch(this.#url(path), {
           method: 'POST',
           headers,
           body: connectFrame(body),
           redirect: 'manual',
-          signal,
+          signal: AbortSignal.any(signals),
           dispatcher: this.#dispatcher,
         });
         this.#onResponse?.(response.headers);
@@ -246,10 +265,19 @@ export class Transport {
   }
 
   async #send(method: string, path: string, options: RequestOptions): Promise<FetchResponse> {
+    // A consumed stream body cannot be replayed, so streaming requests
+    // opt out of the connection-error retry loop.
+    const replayable = !(options.body instanceof ReadableStream);
+    const signals: AbortSignal[] = [];
+    if (options.signal) {
+      signals.push(options.signal);
+    }
+    signals.push(AbortSignal.timeout(this.#timeoutMs));
+    const mergedSignal = AbortSignal.any(signals);
     for (let attempt = 0; ; attempt += 1) {
       try {
         const headers = { ...this.#headers, ...options.headers };
-        let body: Uint8Array | string | undefined;
+        let body: Uint8Array | string | ReadableStream<Uint8Array> | undefined;
         if (options.json !== undefined) {
           headers['Content-Type'] ??= 'application/json';
           body = JSON.stringify(options.json);
@@ -259,16 +287,17 @@ export class Transport {
         const response = await fetch(this.#url(path, options.params), {
           method,
           headers,
-          body,
+          body: body as unknown as BodyInit,
           redirect: 'manual',
-          signal: AbortSignal.timeout(this.#timeoutMs),
+          signal: mergedSignal,
           dispatcher: this.#dispatcher,
+          ...(body instanceof ReadableStream ? { duplex: 'half' as const } : {}),
         });
         this.#onResponse?.(response.headers);
         await validateResponse(response);
         return response;
       } catch (error) {
-        if (isConnectionError(error) && attempt < RETRY_DELAYS_MS.length) {
+        if (replayable && isConnectionError(error) && attempt < RETRY_DELAYS_MS.length) {
           await sleep(RETRY_DELAYS_MS[attempt] ?? 0);
           continue;
         }
@@ -288,7 +317,9 @@ export class Transport {
   }
 }
 
-class ConnectDecoder {
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
+export class ConnectDecoder {
   #buffer: Uint8Array<ArrayBufferLike> = new Uint8Array();
   #ended = false;
 
@@ -302,6 +333,14 @@ class ConnectDecoder {
     while (this.#buffer.length >= 5) {
       const flags = this.#buffer[0] ?? 0;
       const size = new DataView(this.#buffer.buffer, this.#buffer.byteOffset + 1, 4).getUint32(0);
+      if (size > MAX_FRAME_BYTES) {
+        // A larger advertised size would make the decoder buffer indefinitely
+        // (up to 4 GiB per the u32 header) before a single frame completes;
+        // treat it as a broken or hostile EnvD instead.
+        throw new ProtocolError(
+          `EnvD frame size ${size} exceeds the ${MAX_FRAME_BYTES}-byte limit`,
+        );
+      }
       if (this.#buffer.length < size + 5) {
         break;
       }
@@ -387,23 +426,28 @@ async function raiseForResponse(response: FetchResponse): Promise<never> {
   throw new ErrorType(message, options);
 }
 
+// Lookup by Map.get, not a plain object literal: an object indexed with a
+// server-controlled code inherits Object.prototype properties ("constructor",
+// "toString", ...), which corrupts the error mapping and loses the original
+// Connect error.
+const CONNECT_ERROR_TYPES = new Map<string, [number, typeof DevBoxError]>([
+  ['invalid_argument', [400, ValidationError]],
+  ['out_of_range', [400, ValidationError]],
+  ['unauthenticated', [401, AuthenticationError]],
+  ['permission_denied', [403, PermissionDeniedError]],
+  ['not_found', [404, NotFoundError]],
+  ['already_exists', [409, ConflictError]],
+  ['aborted', [409, ConflictError]],
+  ['resource_exhausted', [429, RateLimitError]],
+  ['deadline_exceeded', [408, RequestTimeoutError]],
+  ['unavailable', [503, ServiceUnavailableError]],
+  ['internal', [500, ServiceUnavailableError]],
+]);
+
 function raiseConnectError(error: WireObject): never {
   const code = String(error.code ?? 'unknown');
   const message = String(error.message ?? 'EnvD request failed');
-  const mapping: Record<string, [number, typeof DevBoxError]> = {
-    invalid_argument: [400, ValidationError],
-    out_of_range: [400, ValidationError],
-    unauthenticated: [401, AuthenticationError],
-    permission_denied: [403, PermissionDeniedError],
-    not_found: [404, NotFoundError],
-    already_exists: [409, ConflictError],
-    aborted: [409, ConflictError],
-    resource_exhausted: [429, RateLimitError],
-    deadline_exceeded: [408, RequestTimeoutError],
-    unavailable: [503, ServiceUnavailableError],
-    internal: [500, ServiceUnavailableError],
-  };
-  const [statusCode, ErrorType] = mapping[code] ?? [undefined, DevBoxError];
+  const [statusCode, ErrorType] = CONNECT_ERROR_TYPES.get(code) ?? [undefined, DevBoxError];
   throw new ErrorType(message, { code, statusCode });
 }
 

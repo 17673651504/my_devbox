@@ -27,6 +27,8 @@ export interface RunOptions {
   user?: string;
   stdin?: boolean;
   timeoutMs?: number | null;
+  /** Cooperative cancellation of the start call and the event stream. */
+  signal?: AbortSignal;
   onStdout?: OutputHandler;
   onStderr?: OutputHandler;
   check?: boolean;
@@ -37,6 +39,8 @@ export interface WaitOptions {
   onStdout?: OutputHandler;
   onStderr?: OutputHandler;
   check?: boolean;
+  /** Aborting closes the event stream and rejects the wait. */
+  signal?: AbortSignal;
 }
 
 interface EventSource {
@@ -89,6 +93,15 @@ export class CommandHandle {
       const events =
         this.#events ?? (await this.#commands.connectEvents(this.pid, this.#reconnectTimeoutMs));
       this.#events = undefined;
+      const abort = options.signal;
+      const onAbort = (): void => events.close();
+      if (abort) {
+        if (abort.aborted) {
+          events.close();
+        } else {
+          abort.addEventListener('abort', onAbort, { once: true });
+        }
+      }
       try {
         this.#result = await collectEvents(
           events.iterator,
@@ -96,7 +109,13 @@ export class CommandHandle {
           options.onStdout,
           options.onStderr,
         );
+      } catch (error) {
+        if (abort?.aborted) {
+          throw new ProtocolError('wait aborted by signal', { cause: error });
+        }
+        throw error;
       } finally {
+        abort?.removeEventListener('abort', onAbort);
         events.close();
       }
     }
@@ -164,9 +183,14 @@ export class Commands {
     if (options.background && (options.onStdout || options.onStderr)) {
       throw new TypeError('background output callbacks belong on handle.wait()');
     }
+    // No wall-clock cap by default: timeoutMs aborts the whole event stream,
+    // so the old 60s default killed legitimate long-running commands at 60s
+    // while the remote process kept going. Callers who want a bound pass an
+    // explicit timeoutMs (null disables the cap).
     const handle = await this.start(commandBody(command, options), {
-      timeoutMs: options.timeoutMs === undefined ? 60_000 : options.timeoutMs,
+      timeoutMs: options.timeoutMs === undefined ? null : options.timeoutMs,
       user: options.user,
+      signal: options.signal,
     });
     if (options.background) {
       return handle;
@@ -175,17 +199,27 @@ export class Commands {
       onStdout: options.onStdout,
       onStderr: options.onStderr,
       check: options.check,
+      signal: options.signal,
     });
   }
 
-  /** Subscribe to future output from an existing process without replaying earlier output. */
-  async connect(pid: number, options: { timeoutMs?: number | null } = {}): Promise<CommandHandle> {
+  /**
+   * Subscribe to future output from an existing process without replaying
+   * earlier output.
+   */
+  async connect(
+    pid: number,
+    options: { timeoutMs?: number | null; signal?: AbortSignal } = {},
+  ): Promise<CommandHandle> {
     validatePid(pid);
-    const timeoutMs = options.timeoutMs === undefined ? 60_000 : options.timeoutMs;
+    // Default to no stream timeout: a reconnect handle follows a long-running
+    // process and must not be cut off by a wall-clock abort. Explicit
+    // timeoutMs still caps the stream.
+    const timeoutMs = options.timeoutMs === undefined ? null : options.timeoutMs;
     return CommandHandle.fromProcess(
       pid,
       this,
-      await this.connectEvents(pid, timeoutMs),
+      await this.connectEvents(pid, timeoutMs, options.signal),
       'stdin',
       timeoutMs,
     );
@@ -231,6 +265,7 @@ export class Commands {
       user?: string;
       pty?: PtySize;
       inputStream?: 'stdin' | 'pty';
+      signal?: AbortSignal;
     },
   ): Promise<CommandHandle> {
     const headers: Record<string, string> = { 'Keepalive-Ping-Interval': '50' };
@@ -256,6 +291,7 @@ export class Commands {
       request,
       options.timeoutMs ?? undefined,
       headers,
+      options.signal,
     );
     const events = eventSource(stream);
     try {
@@ -268,12 +304,18 @@ export class Commands {
   }
 
   /** @internal */
-  async connectEvents(pid: number, timeoutMs: number | null): Promise<EventSource> {
+  async connectEvents(
+    pid: number,
+    timeoutMs: number | null,
+    signal?: AbortSignal,
+  ): Promise<EventSource> {
+    validatePid(pid);
     const stream = (await this.#transport()).connectStream(
       `${PROCESS}/Connect`,
       { process: { pid } },
       timeoutMs ?? undefined,
       { 'Keepalive-Ping-Interval': '50' },
+      signal,
     );
     const events = eventSource(stream);
     try {
@@ -423,7 +465,8 @@ function decodeBase64(value: unknown): Uint8Array {
   return Buffer.from(text, 'base64');
 }
 
-function validatePid(pid: number): void {
+/** @internal */
+export function validatePid(pid: number): void {
   if (!Number.isInteger(pid) || pid < 1) {
     throw new RangeError('pid must be a positive integer');
   }

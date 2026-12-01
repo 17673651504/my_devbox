@@ -2,8 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 import time
-from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Callable,
+    Generator,
+    Iterator,
+    Mapping,
+)
 from typing import Any
 
 import httpx
@@ -12,12 +20,23 @@ from ._version import __version__
 from .errors import ProtocolError, raise_connect_error, raise_for_response, transport_error
 
 _CONNECT_RETRY_DELAYS = (0.1, 0.2)
+# Total wall-clock budget for the connection-retry loop: without it, three
+# attempts against a black-holed endpoint each block for the full read
+# timeout before the caller sees a failure.
+_RETRY_BUDGET_SECONDS = 30.0
 _CONNECT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)
 _CONNECT_HEADERS = {
     "Connect-Protocol-Version": "1",
     "Content-Type": "application/connect+json",
 }
 QueryParams = Mapping[str, str | int | float | bool | None]
+RequestContent = bytes | Iterator[bytes] | AsyncIterator[bytes]
+
+
+def _retry_delay(attempt: int) -> float:
+    """Full-jitter backoff capped by the configured delay table."""
+    ceiling = _CONNECT_RETRY_DELAYS[min(attempt, len(_CONNECT_RETRY_DELAYS) - 1)]
+    return random.uniform(0, ceiling)
 
 
 class SyncTransport:
@@ -30,13 +49,18 @@ class SyncTransport:
         transport: httpx.BaseTransport | None = None,
         verify: bool = True,
         response_hook: Callable[[httpx.Response], None] | None = None,
+        connect_timeout: float | None = None,
     ) -> None:
         request_headers = {"User-Agent": f"devbox-python-sdk/{__version__}", **headers}
+        connect = 5.0 if connect_timeout is None else connect_timeout
         event_hooks = {"response": [response_hook]} if response_hook else None
+        # Per-phase timeout: the connect phase fails fast (httpx default 5s
+        # when None) so a black-holed endpoint surfaces in seconds instead of
+        # timeout * attempts; read/write/pool keep the caller's budget.
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
             headers=request_headers,
-            timeout=timeout,
+            timeout=httpx.Timeout(timeout, connect=connect),
             transport=transport,
             verify=verify,
             event_hooks=event_hooks,
@@ -74,6 +98,21 @@ class SyncTransport:
             self._send(method, path, content=content, params=params, headers=headers)
         )
 
+    def request_content_iter(
+        self,
+        method: str,
+        path: str,
+        content: Iterator[bytes],
+        *,
+        params: QueryParams | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> Any:
+        """Chunked upload: the iterator is consumed once, so connection
+        retries are disabled for this request."""
+        return _response_body(
+            self._send(method, path, content=content, params=params, headers=headers)
+        )
+
     def request_with_headers(
         self,
         method: str,
@@ -95,6 +134,23 @@ class SyncTransport:
         headers: Mapping[str, str] | None = None,
     ) -> bytes:
         return self._send(method, path, params=params, headers=headers).content
+
+    def iter_content(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: QueryParams | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> Generator[bytes, None, None]:
+        """Stream the raw response body in chunks (single attempt, no retry:
+        a consumed chunk stream cannot be replayed)."""
+        with self._client.stream(method, path, params=params, headers=headers) as response:
+            _reject_redirect(response)
+            if response.is_error:
+                response.read()
+                raise_for_response(response)
+            yield from response.iter_bytes()
 
     def connect_unary(
         self,
@@ -158,10 +214,14 @@ class SyncTransport:
         path: str,
         *,
         json_body: object | None = None,
-        content: bytes | None = None,
+        content: RequestContent | None = None,
         params: QueryParams | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
+        started = time.monotonic()
+        # A consumed iterator/async-generator body cannot be replayed, so
+        # streaming uploads opt out of the connection-error retry loop.
+        replayable = not isinstance(content, (Iterator, AsyncIterator))
         for attempt in range(len(_CONNECT_RETRY_DELAYS) + 1):
             try:
                 response = self._client.request(
@@ -177,8 +237,13 @@ class SyncTransport:
                     raise_for_response(response)
                 return response
             except Exception as error:
-                if isinstance(error, _CONNECT_ERRORS) and attempt < len(_CONNECT_RETRY_DELAYS):
-                    time.sleep(_CONNECT_RETRY_DELAYS[attempt])
+                if (
+                    replayable
+                    and isinstance(error, _CONNECT_ERRORS)
+                    and attempt < len(_CONNECT_RETRY_DELAYS)
+                    and time.monotonic() - started < _RETRY_BUDGET_SECONDS
+                ):
+                    time.sleep(_retry_delay(attempt))
                     continue
                 mapped = transport_error(error)
                 if mapped is error:
@@ -197,6 +262,7 @@ class AsyncTransport:
         transport: httpx.AsyncBaseTransport | None = None,
         verify: bool = True,
         response_hook: Callable[[httpx.Response], None] | None = None,
+        connect_timeout: float | None = None,
     ) -> None:
         request_headers = {"User-Agent": f"devbox-python-sdk/{__version__}", **headers}
         event_hooks = None
@@ -206,10 +272,12 @@ class AsyncTransport:
                 response_hook(response)
 
             event_hooks = {"response": [invoke_response_hook]}
+        # Per-phase timeout, mirroring SyncTransport (see the comment there).
+        connect = 5.0 if connect_timeout is None else connect_timeout
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers=request_headers,
-            timeout=timeout,
+            timeout=httpx.Timeout(timeout, connect=connect),
             transport=transport,
             verify=verify,
             event_hooks=event_hooks,
@@ -247,6 +315,21 @@ class AsyncTransport:
             await self._send(method, path, content=content, params=params, headers=headers)
         )
 
+    async def request_content_iter(
+        self,
+        method: str,
+        path: str,
+        content: AsyncGenerator[bytes, None] | Iterator[bytes],
+        *,
+        params: QueryParams | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> Any:
+        """Chunked upload: the iterator is consumed once, so connection
+        retries are disabled for this request."""
+        return _response_body(
+            await self._send(method, path, content=content, params=params, headers=headers)
+        )
+
     async def request_with_headers(
         self,
         method: str,
@@ -270,6 +353,34 @@ class AsyncTransport:
         headers: Mapping[str, str] | None = None,
     ) -> bytes:
         return (await self._send(method, path, params=params, headers=headers)).content
+
+    def aiter_content(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: QueryParams | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> AsyncGenerator[bytes, None]:
+        """Stream the raw response body in chunks (single attempt, no retry:
+        a consumed chunk stream cannot be replayed)."""
+        return self._aiter_content(method, path, params=params, headers=headers)
+
+    async def _aiter_content(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: QueryParams | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> AsyncGenerator[bytes, None]:
+        async with self._client.stream(method, path, params=params, headers=headers) as response:
+            _reject_redirect(response)
+            if response.is_error:
+                await response.aread()
+                raise_for_response(response)
+            async for chunk in response.aiter_bytes():
+                yield chunk
 
     async def connect_unary(
         self,
@@ -326,10 +437,14 @@ class AsyncTransport:
         path: str,
         *,
         json_body: object | None = None,
-        content: bytes | None = None,
+        content: RequestContent | None = None,
         params: QueryParams | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
+        started = time.monotonic()
+        # A consumed iterator/async-generator body cannot be replayed, so
+        # streaming uploads opt out of the connection-error retry loop.
+        replayable = not isinstance(content, (Iterator, AsyncIterator))
         for attempt in range(len(_CONNECT_RETRY_DELAYS) + 1):
             try:
                 response = await self._client.request(
@@ -345,8 +460,13 @@ class AsyncTransport:
                     raise_for_response(response)
                 return response
             except Exception as error:
-                if isinstance(error, _CONNECT_ERRORS) and attempt < len(_CONNECT_RETRY_DELAYS):
-                    await asyncio.sleep(_CONNECT_RETRY_DELAYS[attempt])
+                if (
+                    replayable
+                    and isinstance(error, _CONNECT_ERRORS)
+                    and attempt < len(_CONNECT_RETRY_DELAYS)
+                    and time.monotonic() - started < _RETRY_BUDGET_SECONDS
+                ):
+                    await asyncio.sleep(_retry_delay(attempt))
                     continue
                 mapped = transport_error(error)
                 if mapped is error:

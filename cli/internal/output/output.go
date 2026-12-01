@@ -11,6 +11,7 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -107,8 +108,13 @@ func printTable(w io.Writer, headers []string, rows [][]string) error {
 			return fmt.Errorf(i18n.T(i18n.Msg.Output.RowLengthMismatch), len(r), len(headers))
 		}
 	}
+	// go-pretty's Render() cannot report write failures (eg. a closed pipe or
+	// a full disk), so render into a buffer and write it out explicitly; the
+	// write error propagates and the command exits non-zero instead of
+	// silently truncating the output.
+	var buf bytes.Buffer
 	t := table.NewWriter()
-	t.SetOutputMirror(w)
+	t.SetOutputMirror(&buf)
 	t.Style().Options.DrawBorder = false
 	t.Style().Options.SeparateColumns = false
 	t.Style().Options.SeparateHeader = false
@@ -128,7 +134,8 @@ func printTable(w io.Writer, headers []string, rows [][]string) error {
 		t.AppendRow(row)
 	}
 	t.Render()
-	return nil
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
 // Dash renders empty strings as "-" for table cells.

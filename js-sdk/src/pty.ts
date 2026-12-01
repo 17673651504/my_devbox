@@ -2,7 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-import { CommandHandle, type Commands } from './commands.js';
+import { CommandHandle, type Commands, validatePid } from './commands.js';
 import type { Transport } from './internal/transport.js';
 import type { PtySize } from './models.js';
 
@@ -14,6 +14,8 @@ export interface PtyStartOptions {
   envs?: Record<string, string>;
   cwd?: string;
   user?: string;
+  /** Cooperative cancellation of the PTY event stream. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -46,17 +48,26 @@ export class Pty {
     }
     return this.#commands.start(
       { process },
-      { timeoutMs: null, user: options.user, pty: size, inputStream: 'pty' },
+      {
+        timeoutMs: null,
+        user: options.user,
+        pty: size,
+        inputStream: 'pty',
+        signal: options.signal,
+      },
     );
   }
 
   /** Re-attaches to the PTY of an existing process by PID. */
-  async connect(pid: number, options: { timeoutMs?: number | null } = {}): Promise<CommandHandle> {
+  async connect(
+    pid: number,
+    options: { timeoutMs?: number | null; signal?: AbortSignal } = {},
+  ): Promise<CommandHandle> {
     const timeoutMs = options.timeoutMs ?? null;
     return CommandHandle.fromProcess(
       pid,
       this.#commands,
-      await this.#commands.connectEvents(pid, timeoutMs),
+      await this.#commands.connectEvents(pid, timeoutMs, options.signal),
       'pty',
       timeoutMs,
     );
@@ -64,6 +75,7 @@ export class Pty {
 
   /** Resizes the PTY of a running process. */
   async resize(pid: number, size: PtySize): Promise<void> {
+    validatePid(pid);
     if (size.rows < 1 || size.cols < 1) {
       throw new RangeError('PTY rows and cols must be positive');
     }

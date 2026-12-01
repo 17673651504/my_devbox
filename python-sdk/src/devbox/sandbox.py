@@ -7,14 +7,15 @@ carry the connection credentials and the ``commands`` / ``files`` / ``pty``
 
 from __future__ import annotations
 
+import asyncio
 import re
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any, Literal
-from urllib.parse import quote
 
 import httpx
 
@@ -22,7 +23,7 @@ from ._transport import AsyncTransport, SyncTransport
 from .commands import AsyncCommands, Commands
 from .config import ConnectionConfig, gateway_verify_tls
 from .envd import AsyncEnvd, Envd
-from .errors import ConflictError, DevBoxError, NotFoundError, ProtocolError
+from .errors import ConflictError, NotFoundError, ProtocolError
 from .filesystem import AsyncFilesystem, Filesystem
 from .git import AsyncGit, Git
 from .models import (
@@ -97,6 +98,7 @@ class Sandboxes:
             request_timeout=self._request_timeout,
             gateway_url=self._gateway_url,
             owns_control=self._owns_control,
+            owns_sandbox=True,
         )
 
     def connect(
@@ -123,6 +125,7 @@ class Sandboxes:
             request_timeout=self._request_timeout,
             gateway_url=self._gateway_url,
             owns_control=self._owns_control,
+            owns_sandbox=False,
         )
 
     def get(self, sandbox_id: str) -> SandboxInfo:
@@ -228,6 +231,7 @@ class AsyncSandboxes:
             request_timeout=self._request_timeout,
             gateway_url=self._gateway_url,
             owns_control=self._owns_control,
+            owns_sandbox=True,
         )
 
     async def connect(
@@ -254,6 +258,7 @@ class AsyncSandboxes:
             request_timeout=self._request_timeout,
             gateway_url=self._gateway_url,
             owns_control=self._owns_control,
+            owns_sandbox=False,
         )
 
     async def get(self, sandbox_id: str) -> SandboxInfo:
@@ -326,6 +331,7 @@ class Sandbox:
         connection: SandboxConnection,
         *,
         owns_control: bool = False,
+        owns_sandbox: bool = True,
         request_timeout: float = 30.0,
         gateway_url: str | None = None,
     ) -> None:
@@ -333,9 +339,16 @@ class Sandbox:
         self._info = info
         self._connection = connection
         self._owns_control = owns_control
+        # Only handles created via Sandbox.create() own the sandbox; handles
+        # from Sandbox.connect() attach to a caller-owned sandbox and must
+        # not kill it on context-manager exit.
+        self._owns_sandbox = owns_sandbox
+        self._killed = False
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: SyncTransport | None = None
+        # Single-flight guard: concurrent threads share one /connect refresh.
+        self._refresh_lock = threading.Lock()
         self.commands = Commands(self._gateway_transport)
         self.files = Filesystem(self._gateway_transport)
         self.pty = Pty(self.commands, self._gateway_transport)
@@ -351,13 +364,12 @@ class Sandbox:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        try:
+        # Cleanup failures always propagate: Python chains them to the
+        # in-flight body exception (__context__), so a failed kill is visible
+        # instead of silently leaving a billed sandbox behind.
+        if self._owns_sandbox:
             self.kill()
-        except DevBoxError:
-            if exc_type is None:
-                raise
-        finally:
-            self.close()
+        self.close()
 
     @property
     def sandbox_id(self) -> str:
@@ -390,6 +402,7 @@ class Sandbox:
         gateway_url: str | None = None,
         request_timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
+        connect_timeout: float | None = None,
     ) -> Sandbox:
         """Create a sandbox and connect its runtime APIs."""
         config, transport = _sync_control(
@@ -398,6 +411,7 @@ class Sandbox:
             gateway_url,
             request_timeout,
             headers,
+            connect_timeout,
         )
         try:
             sandbox = Sandboxes(
@@ -432,6 +446,7 @@ class Sandbox:
         gateway_url: str | None = None,
         request_timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
+        connect_timeout: float | None = None,
     ) -> Sandbox:
         """Fetch Gateway credentials; this does not itself open a data connection."""
         config, transport = _sync_control(
@@ -440,6 +455,7 @@ class Sandbox:
             gateway_url,
             request_timeout,
             headers,
+            connect_timeout,
         )
         try:
             sandbox = Sandboxes(
@@ -533,16 +549,21 @@ class Sandbox:
         return self
 
     def kill(self) -> bool:
-        """Delete the sandbox, returning whether it still existed."""
+        """Delete the sandbox, returning whether it still existed. A repeated
+        kill on this handle returns False without another request."""
+        if self._killed:
+            return False
         try:
             self._control.request("DELETE", f"/sandboxes/{_id(self.sandbox_id)}")
         except (NotFoundError, ConflictError) as error:
             if isinstance(error, ConflictError) and error.code != "already_killed":
                 raise
+            self._killed = True
             self._info = replace(self._info, state=SandboxState.STOPPED)
             return False
         finally:
             self._close_gateway()
+        self._killed = True
         self._info = replace(self._info, state=SandboxState.STOPPED)
         return True
 
@@ -571,19 +592,27 @@ class Sandbox:
     def _refresh_connection_if_needed(self) -> None:
         if not _token_needs_refresh(self._connection):
             return
-        old_url = _gateway_url(self._connection, self._gateway_url_override)
-        payload = self._control.request(
-            "POST",
-            f"/sandboxes/{_id(self.sandbox_id)}/connect",
-            json_body={"resume": bool(self._info.lifecycle and self._info.lifecycle.auto_resume)},
-        )
-        info, connection = _sandbox_payload(payload)
-        self._info, self._connection = info, connection
-        if self._gateway is not None:
-            if old_url == _gateway_url(connection, self._gateway_url_override):
-                self._gateway.update_headers(_gateway_headers(connection))
-            else:
-                self._close_gateway()
+        # Single-flight: concurrent callers share one /connect refresh
+        # instead of stampeding the Manager with duplicate requests; the
+        # lock re-checks the token after acquiring.
+        with self._refresh_lock:
+            if not _token_needs_refresh(self._connection):
+                return
+            old_url = _gateway_url(self._connection, self._gateway_url_override)
+            payload = self._control.request(
+                "POST",
+                f"/sandboxes/{_id(self.sandbox_id)}/connect",
+                json_body={
+                    "resume": bool(self._info.lifecycle and self._info.lifecycle.auto_resume),
+                },
+            )
+            info, connection = _sandbox_payload(payload)
+            self._info, self._connection = info, connection
+            if self._gateway is not None:
+                if old_url == _gateway_url(connection, self._gateway_url_override):
+                    self._gateway.update_headers(_gateway_headers(connection))
+                else:
+                    self._close_gateway()
 
     def _handle_refreshed_connect_token(self, response: httpx.Response) -> None:
         token = response.headers.get(_CONNECT_TOKEN_REFRESHED_HEADER)
@@ -633,6 +662,7 @@ class AsyncSandbox:
         connection: SandboxConnection,
         *,
         owns_control: bool = False,
+        owns_sandbox: bool = True,
         request_timeout: float = 30.0,
         gateway_url: str | None = None,
     ) -> None:
@@ -640,9 +670,16 @@ class AsyncSandbox:
         self._info = info
         self._connection = connection
         self._owns_control = owns_control
+        # Only handles created via AsyncSandbox.create() own the sandbox;
+        # handles from AsyncSandbox.connect() attach to a caller-owned
+        # sandbox and must not kill it on context-manager exit.
+        self._owns_sandbox = owns_sandbox
+        self._killed = False
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: AsyncTransport | None = None
+        # Single-flight guard: concurrent tasks share one /connect refresh.
+        self._refresh_lock = asyncio.Lock()
         self.commands = AsyncCommands(self._gateway_transport)
         self.files = AsyncFilesystem(self._gateway_transport)
         self.pty = AsyncPty(self.commands, self._gateway_transport)
@@ -658,13 +695,12 @@ class AsyncSandbox:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        try:
+        # Cleanup failures always propagate: Python chains them to the
+        # in-flight body exception (__context__), so a failed kill is visible
+        # instead of silently leaving a billed sandbox behind.
+        if self._owns_sandbox:
             await self.kill()
-        except DevBoxError:
-            if exc_type is None:
-                raise
-        finally:
-            await self.close()
+        await self.close()
 
     @property
     def sandbox_id(self) -> str:
@@ -697,6 +733,7 @@ class AsyncSandbox:
         gateway_url: str | None = None,
         request_timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
+        connect_timeout: float | None = None,
     ) -> AsyncSandbox:
         """Create a sandbox and connect its runtime APIs."""
         config, transport = _async_control(
@@ -705,6 +742,7 @@ class AsyncSandbox:
             gateway_url,
             request_timeout,
             headers,
+            connect_timeout,
         )
         try:
             sandbox = await AsyncSandboxes(
@@ -739,6 +777,7 @@ class AsyncSandbox:
         gateway_url: str | None = None,
         request_timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
+        connect_timeout: float | None = None,
     ) -> AsyncSandbox:
         """Fetch Gateway credentials; this does not itself open a data connection."""
         config, transport = _async_control(
@@ -747,6 +786,7 @@ class AsyncSandbox:
             gateway_url,
             request_timeout,
             headers,
+            connect_timeout,
         )
         try:
             sandbox = await AsyncSandboxes(
@@ -836,16 +876,21 @@ class AsyncSandbox:
         return self
 
     async def kill(self) -> bool:
-        """Delete the sandbox, returning whether it still existed."""
+        """Delete the sandbox, returning whether it still existed. A repeated
+        kill on this handle returns False without another request."""
+        if self._killed:
+            return False
         try:
             await self._control.request("DELETE", f"/sandboxes/{_id(self.sandbox_id)}")
         except (NotFoundError, ConflictError) as error:
             if isinstance(error, ConflictError) and error.code != "already_killed":
                 raise
+            self._killed = True
             self._info = replace(self._info, state=SandboxState.STOPPED)
             return False
         finally:
             await self._close_gateway()
+        self._killed = True
         self._info = replace(self._info, state=SandboxState.STOPPED)
         return True
 
@@ -874,19 +919,27 @@ class AsyncSandbox:
     async def _refresh_connection_if_needed(self) -> None:
         if not _token_needs_refresh(self._connection):
             return
-        old_url = _gateway_url(self._connection, self._gateway_url_override)
-        payload = await self._control.request(
-            "POST",
-            f"/sandboxes/{_id(self.sandbox_id)}/connect",
-            json_body={"resume": bool(self._info.lifecycle and self._info.lifecycle.auto_resume)},
-        )
-        info, connection = _sandbox_payload(payload)
-        self._info, self._connection = info, connection
-        if self._gateway is not None:
-            if old_url == _gateway_url(connection, self._gateway_url_override):
-                self._gateway.update_headers(_gateway_headers(connection))
-            else:
-                await self._close_gateway()
+        # Single-flight: concurrent tasks share one /connect refresh instead
+        # of stampeding the Manager with duplicate requests; the lock
+        # re-checks the token after acquiring.
+        async with self._refresh_lock:
+            if not _token_needs_refresh(self._connection):
+                return
+            old_url = _gateway_url(self._connection, self._gateway_url_override)
+            payload = await self._control.request(
+                "POST",
+                f"/sandboxes/{_id(self.sandbox_id)}/connect",
+                json_body={
+                    "resume": bool(self._info.lifecycle and self._info.lifecycle.auto_resume),
+                },
+            )
+            info, connection = _sandbox_payload(payload)
+            self._info, self._connection = info, connection
+            if self._gateway is not None:
+                if old_url == _gateway_url(connection, self._gateway_url_override):
+                    self._gateway.update_headers(_gateway_headers(connection))
+                else:
+                    await self._close_gateway()
 
     def _handle_refreshed_connect_token(self, response: httpx.Response) -> None:
         token = response.headers.get(_CONNECT_TOKEN_REFRESHED_HEADER)
@@ -926,6 +979,7 @@ def _sync_control(
     gateway_url: str | None,
     request_timeout: float | None,
     headers: Mapping[str, str] | None,
+    connect_timeout: float | None,
 ) -> tuple[ConnectionConfig, SyncTransport]:
     config = ConnectionConfig.resolve(
         api_key=api_key,
@@ -938,6 +992,7 @@ def _sync_control(
         config.api_url,
         headers={**config.headers, "X-API-Key": config.api_key},
         timeout=config.control_timeout,
+        connect_timeout=connect_timeout,
     )
 
 
@@ -947,6 +1002,7 @@ def _async_control(
     gateway_url: str | None,
     request_timeout: float | None,
     headers: Mapping[str, str] | None,
+    connect_timeout: float | None,
 ) -> tuple[ConnectionConfig, AsyncTransport]:
     config = ConnectionConfig.resolve(
         api_key=api_key,
@@ -959,6 +1015,7 @@ def _async_control(
         config.api_url,
         headers={**config.headers, "X-API-Key": config.api_key},
         timeout=config.control_timeout,
+        connect_timeout=connect_timeout,
     )
 
 
@@ -1128,9 +1185,13 @@ def _response_integer(value: str, field: str) -> int:
 
 
 def _id(value: str) -> str:
-    if not value:
-        raise ValueError("identifier must not be blank")
-    return quote(value, safe="")
+    # Sandbox identifiers are opaque 1-128 character tokens of
+    # [A-Za-z0-9_-]. Enforcing the whitelist keeps values like "." or ".."
+    # out of request paths, where URL normalization would silently rewrite
+    # the endpoint (quote(safe="") does not help: quote("..") == "..").
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+        raise ValueError("identifier must be 1-128 characters of [A-Za-z0-9_-]")
+    return value
 
 
 def _gateway_headers(connection: SandboxConnection) -> dict[str, str]:

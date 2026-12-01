@@ -10,7 +10,10 @@ package terminal
 import (
 	"context"
 	"os"
+	"os/signal"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"connectrpc.com/connect"
@@ -49,6 +52,11 @@ type Session struct {
 	envs map[string]string
 
 	sawOutput atomic.Bool
+
+	// mu guards oldState, which the signal goroutine and the normal return
+	// path both restore.
+	mu       sync.Mutex
+	oldState *term.State
 }
 
 // New builds a Session wired to the given process client and local files
@@ -61,17 +69,38 @@ func New(pc *client.ProcessClient, in, out *os.File, cwd string, envs map[string
 // Run starts the remote shell and pumps input/output until the shell exits
 // or the context is canceled. It returns the end event of the remote shell
 // (nil when the session ended without one) and restores the terminal state
-// on return.
+// on return — including when the process is killed by a signal (IDE stop,
+// kill, console close): a plain defer would never run in that case and the
+// user terminal would stay in raw mode.
 func (s *Session) Run(ctx context.Context) (*process.ProcessEvent_EndEvent, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	if term.IsTerminal(int(s.in.Fd())) {
 		if old, err := term.MakeRaw(int(s.in.Fd())); err == nil {
-			defer func() { _ = term.Restore(int(s.in.Fd()), old) }()
+			s.mu.Lock()
+			s.oldState = old
+			s.mu.Unlock()
+			defer s.restoreTerm()
 			_ = enableVT(s.out)
 		}
 	}
+
+	// Restore the terminal and unwind the session when SIGTERM/SIGHUP (or a
+	// console close event, which Windows delivers as os.Interrupt) arrives.
+	// Ctrl+C in raw mode is forwarded to the remote PTY as input and does
+	// not reach this channel.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigCh)
+	go func() {
+		select {
+		case <-sigCh:
+			s.restoreTerm()
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 
 	cols, rows := defaultCols, defaultRows
 	if w, h, err := term.GetSize(int(s.out.Fd())); err == nil && w > 0 && h > 0 {
@@ -98,6 +127,19 @@ func (s *Session) Run(ctx context.Context) (*process.ProcessEvent_EndEvent, erro
 			continue
 		}
 		return end, nil
+	}
+}
+
+// restoreTerm puts the local terminal back into cooked mode if raw mode was
+// enabled for this session. It is safe to call multiple times and
+// concurrently (the signal goroutine and the normal return path both call
+// it); the first call wins.
+func (s *Session) restoreTerm() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.oldState != nil {
+		_ = term.Restore(int(s.in.Fd()), s.oldState)
+		s.oldState = nil
 	}
 }
 

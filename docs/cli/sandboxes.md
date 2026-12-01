@@ -168,8 +168,8 @@ devbox sandbox kill --all -s paused -m "user=abc"        # 按状态与元数据
 
 ```bash
 devbox sandbox exec <sandboxID> -- uname -a
-devbox sandbox exec <sandboxID> -c /tmp -- ls -la
-devbox sandbox exec <sandboxID> -e GO_ENV=dev -- go version
+devbox sandbox exec -c /tmp <sandboxID> -- ls -la
+devbox sandbox exec -e GO_ENV=dev <sandboxID> -- go version
 ```
 
 | 参数 | 说明 |

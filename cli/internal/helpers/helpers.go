@@ -268,6 +268,26 @@ func translateSessionError(ctx context.Context, msgs io.Writer, sandboxID string
 	return err
 }
 
+// execUnknownExitCode is the exit code used when the remote command's result
+// is unknown: the sandbox left the session (destroyed or paused) or the
+// stream ended without an end event. Dedicated so scripts can tell "result
+// unknown" (125) apart from a real remote exit code.
+const execUnknownExitCode = 125
+
+// translateExecError wraps translateSessionError for exec paths. The
+// interactive terminal may converge a mid-flight sandbox loss to a clean
+// session end (exit 0); exec must not: the remote command never completed,
+// so the friendly-notice paths surface the dedicated unknown-result exit
+// code instead, after the notice has been printed.
+func translateExecError(ctx context.Context, msgs io.Writer, sandboxID string, err error, probe SandboxProbe) error {
+	translated := translateSessionError(ctx, msgs, sandboxID, err, probe)
+	if translated == nil && err != nil {
+		_, _ = fmt.Fprintf(msgs, i18n.T(i18n.Msg.Sandbox.ExecResultUnknown)+"\n", execUnknownExitCode)
+		return &ExitCodeError{ExitCode: execUnknownExitCode}
+	}
+	return translated
+}
+
 // ExitCodeError carries a process exit code up to main so that remote exit
 // codes survive without os.Exit (which would skip deferred cleanup). It is
 // not printed to the user.
@@ -328,18 +348,26 @@ func ExecForeground(ctx context.Context, pc *client.ProcessClient, stream *conne
 	defer func() { _ = stream.Close() }()
 
 	started := false
-	exitCode := int32(1)
+	ended := false
+	exitCode := int32(0)
 	for stream.Receive() {
 		body := stream.Msg().GetEvent()
 		if body == nil {
 			continue
 		}
-		if code, ended := execEventHandler(ctx, pc, body, &started, opts); ended {
+		if code, done := execEventHandler(ctx, pc, body, &started, opts); done {
 			exitCode = code
+			ended = true
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return translateSessionError(ctx, opts.Stderr, opts.SandboxID, err, opts.Probe)
+		return translateExecError(ctx, opts.Stderr, opts.SandboxID, err, opts.Probe)
+	}
+	if !ended {
+		// The stream closed without an end event: the exit code is unknown.
+		// Fail loudly (125 + stderr notice) instead of a silent exit 1.
+		_, _ = fmt.Fprintf(opts.Stderr, i18n.T(i18n.Msg.Sandbox.ExecNoEndEvent)+"\n", execUnknownExitCode)
+		return &ExitCodeError{ExitCode: execUnknownExitCode}
 	}
 	return &ExitCodeError{ExitCode: int(exitCode)}
 }
@@ -360,7 +388,7 @@ func ExecBackground(ctx context.Context, pc *client.ProcessClient, stream *conne
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return translateSessionError(ctx, opts.Stderr, opts.SandboxID, err, opts.Probe)
+		return translateExecError(ctx, opts.Stderr, opts.SandboxID, err, opts.Probe)
 	}
 	if pid == 0 {
 		return fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.NoProcessID))

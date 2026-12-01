@@ -26,6 +26,7 @@ linters:
           - errcheck
           - staticcheck
           - unused
+          - ineffassign
 
 formatters:
   enable:

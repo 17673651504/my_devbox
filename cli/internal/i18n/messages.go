@@ -36,6 +36,7 @@ type AuthMessages struct {
 	LoginAPIKeyInvalid Message
 	LogoutShort        Message
 	LogoutSuccess      Message
+	KeyringFallback    Message
 	StatusShort        Message
 	NotLoggedIn        Message
 	CredInvalidHint    Message
@@ -74,6 +75,7 @@ type SandboxMessages struct {
 	ClosingConnection   Message
 	ListShort           Message
 	ListEmpty           Message
+	ListTruncated       Message
 	InvalidState        Message
 	InvalidSandboxID    Message
 	InvalidTemplateID   Message
@@ -144,6 +146,12 @@ type SandboxMessages struct {
 	// streaming connection drops because the sandbox was destroyed or paused.
 	SessionEndedSandboxGone   Message
 	SessionEndedSandboxPaused Message
+
+	// Exec-result arbitration: the remote command's exit code could not be
+	// observed (mid-flight sandbox loss or a stream that ended without an
+	// end event); the CLI exits with the dedicated unknown-result code.
+	ExecResultUnknown Message
+	ExecNoEndEvent    Message
 
 	// Tunnel errors returned by the Manager with HTTP 409 on connect/resume.
 	TunnelExpired              Message

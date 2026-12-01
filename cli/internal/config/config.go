@@ -77,24 +77,59 @@ func Dir() (string, error) {
 	return filepath.Join(home, ".huawei", "devbox"), nil
 }
 
-// Set persists a single key in the config file.
+// Set persists a single key in the config file. The read-modify-write runs
+// under an exclusive cross-process lock so concurrent CLI processes cannot
+// lose each other's updates.
 func Set(key string, value any) error {
-	values, err := readPersisted()
-	if err != nil {
-		return err
-	}
-	values[key] = value
-	return writePersisted(values)
+	return withConfigLock(func() error {
+		values, err := readPersisted()
+		if err != nil {
+			return err
+		}
+		values[key] = value
+		return writePersisted(values)
+	})
 }
 
-// Unset removes a key from the config file.
+// Unset removes a key from the config file, under the same exclusive lock as
+// Set.
 func Unset(key string) error {
-	values, err := readPersisted()
+	return withConfigLock(func() error {
+		values, err := readPersisted()
+		if err != nil {
+			return err
+		}
+		delete(values, key)
+		return writePersisted(values)
+	})
+}
+
+// withConfigLock holds an exclusive lock on <config>.lock while fn runs, so
+// concurrent read-modify-write cycles (Set/Unset) serialize. The lock file
+// is advisory and auto-released when the process exits; failures to obtain
+// it degrade to unlocked operation rather than blocking the command.
+func withConfigLock(fn func() error) error {
+	path, err := Path()
 	if err != nil {
-		return err
+		return fn()
 	}
-	delete(values, key)
-	return writePersisted(values)
+	dir, err := Dir()
+	if err != nil {
+		return fn()
+	}
+	if err := os.MkdirAll(dir, configDirPerm); err != nil {
+		return fn()
+	}
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, configFilePerm)
+	if err != nil {
+		return fn()
+	}
+	defer func() { _ = lock.Close() }()
+	if err := lockFile(lock); err != nil {
+		return fn()
+	}
+	defer func() { _ = unlockFile(lock) }()
+	return fn()
 }
 
 // LoadAll returns only the values currently stored in the config file.
@@ -188,15 +223,32 @@ func writePersisted(values map[string]any) error {
 	return writeFileAtomic(path, data)
 }
 
-// writeFileAtomic writes data via a temp file + rename so an interrupted
-// write never leaves a truncated config behind.
+// writeFileAtomic writes data via a unique temp file + rename so an
+// interrupted write never leaves a truncated config behind and concurrent
+// writers cannot collide on the same temp name.
 func writeFileAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, configFilePerm); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp")
+	if err != nil {
 		return fmt.Errorf(i18n.T(i18n.Msg.Config.WriteConfigFileFailed), err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return fmt.Errorf(i18n.T(i18n.Msg.Config.WriteConfigFileFailed), err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf(i18n.T(i18n.Msg.Config.WriteConfigFileFailed), err)
+	}
+	// os.CreateTemp is 0600 on Unix; on Windows the inherited ACL of the
+	// user directory is already owner-scoped, matching configFilePerm.
+	if err := os.Chmod(tmpName, configFilePerm); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf(i18n.T(i18n.Msg.Config.WriteConfigFileFailed), err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
 		return fmt.Errorf(i18n.T(i18n.Msg.Config.WriteConfigFileFailed), err)
 	}
 	return nil

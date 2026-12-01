@@ -74,7 +74,8 @@ export interface ListSandboxesOptions {
   order?: 'asc' | 'desc';
 }
 
-interface SandboxContext {
+/** @internal Exported for tests. */
+export interface SandboxContext {
   requestTimeoutMs: number;
   gatewayUrl?: string;
   dispatcher?: Dispatcher;
@@ -211,6 +212,14 @@ export class Sandbox {
   #info: SandboxInfo;
   #connection: SandboxConnection;
   #gateway?: Transport;
+  // In-flight /connect refresh promise: single-fights concurrent token
+  // refreshes so parallel requests share one Manager call.
+  #refreshInFlight?: Promise<void>;
+  // Terminal-state flags: a closed or killed handle no longer owns its
+  // transports, so data-plane and lifecycle entry points refuse to run
+  // (and never silently rebuild a transport with a fresh Agent).
+  #closed = false;
+  #killed = false;
 
   private constructor(
     control: Transport,
@@ -300,6 +309,7 @@ export class Sandbox {
 
   /** Fetches fresh sandbox info from the Manager and updates the cache. */
   async getInfo(): Promise<SandboxInfo> {
+    this.#ensureUsable();
     this.#info = parseSandboxInfo(
       objectValue(await this.#control.request('GET', `/sandboxes/${identifier(this.sandboxId)}`)),
     );
@@ -342,6 +352,7 @@ export class Sandbox {
 
   /** Sets the sandbox time-to-live in seconds from now. */
   async setTimeout(timeout: number): Promise<void> {
+    this.#ensureUsable();
     await this.#control.request('POST', `/sandboxes/${identifier(this.sandboxId)}/timeout`, {
       json: { timeout: checkedTimeout(timeout) },
     });
@@ -349,6 +360,7 @@ export class Sandbox {
 
   /** Extend expiration to at least now plus duration; never shorten it. */
   async refresh(duration = 300): Promise<void> {
+    this.#ensureUsable();
     await this.#control.request('POST', `/sandboxes/${identifier(this.sandboxId)}/refreshes`, {
       json: { duration: checkedTimeout(duration) },
     });
@@ -356,6 +368,7 @@ export class Sandbox {
 
   /** Save memory and disk. Paused sandbox records do not expire in Manager. */
   async pause(options: PauseSandboxOptions = {}): Promise<void> {
+    this.#ensureUsable();
     // Aligned with e2b: memory=false (or mode='filesystem') persists only the
     // filesystem; the sandbox cold-boots from disk on resume.
     if (options.mode !== undefined && options.mode !== 'full' && options.mode !== 'filesystem') {
@@ -382,6 +395,7 @@ export class Sandbox {
 
   /** Resume this sandbox and replace the handle's previous connect token. */
   async resume(options: ConnectSandboxOptions = {}): Promise<this> {
+    this.#ensureUsable();
     const body: WireObject = { timeout: checkedTimeout(options.timeout ?? 300) };
     if (options.memory !== undefined) {
       body.memory = options.memory;
@@ -400,9 +414,16 @@ export class Sandbox {
 
   /**
    * Kills the sandbox. Returns false (instead of throwing) when the sandbox
-   * was already gone; closes the gateway transport either way.
+   * was already gone; closes the gateway transport either way. A gateway
+   * close failure never overrides the kill result.
    */
   async kill(): Promise<boolean> {
+    if (this.#killed) {
+      return false;
+    }
+    if (this.#closed) {
+      throw new ConflictError('sandbox handle has been closed');
+    }
     try {
       await this.#control.request('DELETE', `/sandboxes/${identifier(this.sandboxId)}`);
     } catch (error) {
@@ -412,27 +433,57 @@ export class Sandbox {
       ) {
         throw error;
       }
+      this.#killed = true;
       this.#info = { ...this.#info, state: SandboxState.Stopped };
       return false;
     } finally {
-      await this.#closeGateway();
+      // Best-effort local teardown: a close failure must not override
+      // kill()'s boolean return or mask the DELETE outcome, and the sandbox
+      // is gone either way.
+      try {
+        await this.#closeGateway();
+      } catch {
+        // Ignore: the caller cares about the sandbox lifecycle result.
+      }
     }
+    this.#killed = true;
     this.#info = { ...this.#info, state: SandboxState.Stopped };
     return true;
   }
 
   /**
    * Releases the resources of this handle (gateway transport and, when the
-   * handle owns it, the control transport). Does not stop the sandbox.
+   * handle owns it, the control transport). Does not stop the sandbox. The
+   * handle is terminal afterwards: data-plane access throws.
    */
   async close(): Promise<void> {
+    if (this.#closed) {
+      return;
+    }
+    this.#closed = true;
     await this.#closeGateway();
     if (this.#context.ownsControl) {
       await this.#control.close();
     }
   }
 
+  /**
+   * Guards the handle's entry points: a closed or killed handle no longer
+   * owns its transports, and silently rebuilding them (fresh Agent
+   * included) would leak connections and keep data-plane traffic flowing
+   * after the caller believes the handle is dead.
+   */
+  #ensureUsable(): void {
+    if (this.#killed) {
+      throw new ConflictError('sandbox has been killed');
+    }
+    if (this.#closed) {
+      throw new ConflictError('sandbox handle has been closed');
+    }
+  }
+
   async #gatewayTransport(): Promise<Transport> {
+    this.#ensureUsable();
     if (this.#info.state === SandboxState.Paused && !this.#info.lifecycle?.autoResume) {
       throw new ConflictError('sandbox is paused; call resume() or Sandbox.connect() first');
     }
@@ -459,6 +510,15 @@ export class Sandbox {
     if (!tokenNeedsRefresh(this.#connection)) {
       return;
     }
+    // Single-flight: concurrent callers share one /connect refresh instead
+    // of stampeding the Manager with duplicate requests.
+    this.#refreshInFlight ??= this.#doRefreshConnection().finally(() => {
+      this.#refreshInFlight = undefined;
+    });
+    await this.#refreshInFlight;
+  }
+
+  async #doRefreshConnection(): Promise<void> {
     const oldUrl = gatewayUrl(this.#connection, this.#context.gatewayUrl);
     const payload = await this.#control.request(
       'POST',
