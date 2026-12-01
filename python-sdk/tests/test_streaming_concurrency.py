@@ -3,7 +3,10 @@ single-flight credential refresh (sync and async) and kill terminal
 semantics."""
 
 import asyncio
+import json
 import threading
+import time
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -14,9 +17,7 @@ from devbox.models import SandboxConnection, SandboxInfo, SandboxState
 from devbox.sandbox import AsyncSandbox, Sandbox
 
 
-def _frame(payload: dict, trailer: bool = False) -> bytes:
-    import json
-
+def _frame(payload: dict[str, Any], trailer: bool = False) -> bytes:
     data = json.dumps(payload).encode()
     header = bytes([2 if trailer else 0]) + len(data).to_bytes(4, "big")
     return header + data
@@ -35,8 +36,6 @@ def _info(sandbox_id: str = "sbx-1") -> SandboxInfo:
 
 
 def _connection(sandbox_id: str = "sbx-1", *, expired: bool = False) -> SandboxConnection:
-    import time
-
     expiration = int(time.time()) - 10 if expired else int(time.time()) + 3600
     return SandboxConnection(
         sandbox_id=sandbox_id,
@@ -68,7 +67,7 @@ class TestDecoderChunking:
             decoder.finish()
 
 
-def _connect_call_count(mock_control) -> int:
+def _connect_call_count(mock_control: MagicMock) -> int:
     return sum(
         1
         for call in mock_control.request.call_args_list
