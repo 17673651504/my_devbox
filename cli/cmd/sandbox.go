@@ -335,7 +335,7 @@ func printMetricLine(w io.Writer, p *manager.SandboxMetricsPoint) {
 	if cpuCount > 1 {
 		plural = "s"
 	}
-	fmt.Fprintf(w, "%s  CPU: %s%% / %2d Core%s | Memory: %5.0f / %-5.0f MiB | Disk: %5.0f / %-5.0f MiB\n",
+	fmt.Fprintf(w, "%s  CPU: %5s%% / %2d Core%s | Memory: %5.0f / %-5.0f MiB | Disk: %5.0f / %-5.0f MiB\n",
 		metricsTimestamp(p.Timestamp.UTC()),
 		strconv.FormatFloat(float64(p.CpuUsedPct), 'f', -1, 32),
 		cpuCount, plural,
