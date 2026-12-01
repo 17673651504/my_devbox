@@ -39,6 +39,7 @@ var (
 	sandboxCreateDetach             bool
 	sandboxCreateCwd                string
 	sandboxCreateUser               string
+	sandboxCreateAutoPauseMemory    bool
 )
 
 // POST /sandboxes. e2b parity: opens a terminal by default; --detach only creates.
@@ -83,6 +84,14 @@ func buildCreateRequest(cmd *cobra.Command, templateID string) (manager.NewSandb
 		req.Lifecycle = &manager.SandboxLifecycle{OnTimeout: ot, AutoResume: sandboxCreateAutoResume}
 	} else if cmd.Flags().Changed("lifecycle.autoresume") {
 		return req, nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.AutoResumeRequires))
+	}
+	// Aligned with e2b: autoPauseMemory=false persists only the filesystem and
+	// cannot be combined with autoResume.
+	if cmd.Flags().Changed("lifecycle.autopausememory") {
+		if sandboxCreateAutoResume && !sandboxCreateAutoPauseMemory {
+			return req, nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.AutoPauseMemoryConflict))
+		}
+		req.AutoPauseMemory = new(sandboxCreateAutoPauseMemory)
 	}
 
 	// Omitted unless the flag is passed, so the server-side default applies.
@@ -287,6 +296,108 @@ func runSandboxInfo(cmd *cobra.Command, args []string) error {
 	return output.Print(cmd.OutOrStdout(), out(cmd), output.Spec{JSON: helpers.SandboxJSON(sb), KV: kv})
 }
 
+// sandboxMetricsCmd's flag bound variables.
+var (
+	sandboxMetricsFollow bool
+	sandboxMetricsFormat string
+	metricsPollInterval  = 5 * time.Second
+)
+
+// sandboxMetricsCmd implements `devbox sandbox metrics <sandboxID>`, corresponding to
+// GET /sandboxes/{sandboxID}/metrics (Manager queries the ClickHouse time series).
+var sandboxMetricsCmd = &cobra.Command{
+	Use:     "metrics <sandboxID>",
+	Aliases: []string{"mt"},
+	Short:   i18n.T(i18n.Msg.Sandbox.MetricsShort),
+	Args:    cobra.ExactArgs(1),
+	RunE:    runError(runSandboxMetrics),
+}
+
+// metricsPointRow renders one metrics point as a table row.
+func metricsPointRow(p *manager.SandboxMetricsPoint) []string {
+	return []string{
+		output.FormatTimePtr(p.Timestamp),
+		strconv.FormatInt(p.TimestampUnix, 10),
+		strconv.FormatFloat(float64(p.CpuUsedPct), 'f', -1, 32),
+		strconv.Itoa(int(p.CpuCount)),
+		strconv.FormatInt(p.MemUsed, 10),
+		strconv.FormatInt(p.MemTotal, 10),
+		strconv.FormatInt(p.DiskUsed, 10),
+		strconv.FormatInt(p.DiskTotal, 10),
+	}
+}
+
+func printMetricsPoints(cmd *cobra.Command, points []manager.SandboxMetricsPoint) error {
+	rows := make([][]string, 0, len(points))
+	for i := range points {
+		rows = append(rows, metricsPointRow(&points[i]))
+	}
+	return output.Print(cmd.OutOrStdout(), out(cmd), output.Spec{
+		JSON:    points,
+		Headers: []string{"TIMESTAMP", "UNIX", "CPU(%)", "VCPUS", "MEM USED", "MEM TOTAL", "DISK USED", "DISK TOTAL"},
+		Rows:    rows,
+	})
+}
+
+// runSandboxMetrics fetches the historical metrics series and prints a table
+// (one row per sample) or JSON. Aligned with e2b: --follow keeps streaming new
+// samples until the sandbox stops running; each poll resumes from the last
+// seen timestamp.
+func runSandboxMetrics(cmd *cobra.Command, args []string) error {
+	if err := helpers.ValidateSandboxID(args[0]); err != nil {
+		return err
+	}
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	points, err := c.GetSandboxMetrics(cmd.Context(), args[0], nil)
+	if err != nil {
+		return err
+	}
+	if err := printMetricsPoints(cmd, points); err != nil {
+		return err
+	}
+	if !sandboxMetricsFollow {
+		return nil
+	}
+
+	// Aligned with e2b --follow: keep polling for new samples until the
+	// sandbox stops running, resuming from the last seen timestamp.
+	var last time.Time
+	for _, p := range points {
+		if p.Timestamp != nil && p.Timestamp.After(last) {
+			last = *p.Timestamp
+		}
+	}
+	for {
+		time.Sleep(metricsPollInterval)
+		sbx, err := c.GetSandbox(cmd.Context(), args[0])
+		if err != nil {
+			return err
+		}
+		if sbx.State != manager.Running {
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.MetricsFollowStopped))
+			return nil
+		}
+		start := last.Unix()
+		points, err := c.GetSandboxMetrics(cmd.Context(), args[0], &manager.GetSandboxMetricsParams{Start: &start})
+		if err != nil {
+			return err
+		}
+		fresh := make([]manager.SandboxMetricsPoint, 0, len(points))
+		for _, p := range points {
+			if p.Timestamp != nil && p.Timestamp.After(last) {
+				fresh = append(fresh, p)
+				last = *p.Timestamp
+			}
+		}
+		if err := printMetricsPoints(cmd, fresh); err != nil {
+			return err
+		}
+	}
+}
+
 var (
 	sandboxKillAll      bool
 	sandboxKillState    []string
@@ -375,7 +486,17 @@ func runSandboxKill(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-var sandboxResumeTimeout int32
+// sandboxResumeCmd's flag bound variables.
+var (
+	sandboxResumeTimeout int32
+	sandboxResumeMemory  bool
+)
+
+// sandboxPauseCmd's flag bound variables.
+var (
+	sandboxPauseMemory bool
+	sandboxPauseMode   string
+)
 
 // POST /sandboxes/{id}/pause.
 var sandboxPauseCmd = &cobra.Command{
@@ -394,7 +515,20 @@ func runSandboxPause(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.PauseSandbox(cmd.Context(), args[0]); err != nil {
+	if sandboxPauseMode != "" && sandboxPauseMode != "full" && sandboxPauseMode != "filesystem" {
+		return fmt.Errorf(i18n.T(i18n.Msg.Sandbox.InvalidPauseMode), sandboxPauseMode)
+	}
+	var body *manager.PauseSandboxJSONBody
+	if cmd.Flags().Changed("memory") || cmd.Flags().Changed("mode") {
+		body = &manager.PauseSandboxJSONBody{}
+		if cmd.Flags().Changed("memory") {
+			body.Memory = new(sandboxPauseMemory)
+		}
+		if cmd.Flags().Changed("mode") {
+			body.Mode = new(sandboxPauseMode)
+		}
+	}
+	if err := c.PauseSandbox(cmd.Context(), args[0], body); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.Paused)+"\n", args[0])
@@ -450,6 +584,11 @@ func runSandboxResume(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Aligned with e2b: --memory=false cold-boots from the filesystem snapshot
+	// instead of restoring the memory snapshot.
+	if cmd.Flags().Changed("memory") {
+		opt.Memory = new(sandboxResumeMemory)
+	}
 	_, err = c.ResumeSandbox(cmd.Context(), args[0], opt)
 	if err != nil {
 		return translateTunnelError(err, args[0])
@@ -464,6 +603,7 @@ var (
 	sandboxConnectCwd     string
 	sandboxConnectEnv     []string
 	sandboxConnectUser    string
+	sandboxConnectMemory  bool
 )
 
 // POST /sandboxes/{id}/connect.
@@ -480,6 +620,11 @@ func runSandboxConnect(cmd *cobra.Command, args []string) error {
 	c, opt, err := prepareSandboxRef(cmd, args, sandboxConnectTimeout)
 	if err != nil {
 		return err
+	}
+	// Aligned with e2b: --memory=false cold-boots from the filesystem snapshot
+	// instead of restoring the memory snapshot.
+	if cmd.Flags().Changed("memory") {
+		opt.Memory = new(sandboxConnectMemory)
 	}
 	sb, err := c.ConnectSandbox(cmd.Context(), args[0], opt)
 	if err != nil {
@@ -662,6 +807,7 @@ func addSessionFlags(flags *pflag.FlagSet, cwd *string, env *[]string, envUsage 
 func init() {
 	registerSandboxCreateFlags()
 	registerSandboxListFlags()
+	registerSandboxMetricsFlags()
 	registerSandboxKillFlags()
 	registerSandboxSessionFlags()
 	registerSandboxExecFlags()
@@ -669,6 +815,7 @@ func init() {
 		sandboxCreateCmd,
 		sandboxListCmd,
 		sandboxInfoCmd,
+		sandboxMetricsCmd,
 		sandboxKillCmd,
 		sandboxPauseCmd,
 		sandboxResumeCmd,
@@ -692,6 +839,8 @@ func registerSandboxCreateFlags() {
 		i18n.T(i18n.Msg.Sandbox.FlagAutoResume))
 	sandboxCreateCmd.Flags().BoolVar(&sandboxCreateNetworkAllowPublic, "network.allow-public-traffic", false,
 		i18n.T(i18n.Msg.Sandbox.FlagNetworkPublic))
+	sandboxCreateCmd.Flags().BoolVar(&sandboxCreateAutoPauseMemory, "lifecycle.autopausememory", false,
+		i18n.T(i18n.Msg.Sandbox.FlagAutoPauseMemory))
 	sandboxCreateCmd.Flags().BoolVarP(&sandboxCreateDetach, "detach", "d", false,
 		i18n.T(i18n.Msg.Sandbox.FlagDetach))
 	addSessionFlags(sandboxCreateCmd.Flags(), &sandboxCreateCwd, &sandboxCreateEnv,
@@ -715,6 +864,14 @@ func registerSandboxListFlags() {
 		i18n.T(i18n.Msg.Sandbox.FlagFormat))
 }
 
+// registerSandboxMetricsFlags registers the `sandbox metrics` flag set.
+func registerSandboxMetricsFlags() {
+	sandboxMetricsCmd.Flags().BoolVarP(&sandboxMetricsFollow, "follow", "f", false,
+		i18n.T(i18n.Msg.Sandbox.FlagMetricsFollow))
+	sandboxMetricsCmd.Flags().StringVar(&sandboxMetricsFormat, "format", "pretty",
+		i18n.T(i18n.Msg.Sandbox.FlagFormat))
+}
+
 func registerSandboxKillFlags() {
 	sandboxKillCmd.Flags().BoolVarP(&sandboxKillAll, "all", "a", false,
 		i18n.T(i18n.Msg.Sandbox.FlagKillAll))
@@ -727,9 +884,18 @@ func registerSandboxKillFlags() {
 func registerSandboxSessionFlags() {
 	sandboxResumeCmd.Flags().Int32VarP(&sandboxResumeTimeout, "timeout", "t", 0,
 		i18n.T(i18n.Msg.Sandbox.FlagTimeoutKeep))
+	sandboxResumeCmd.Flags().BoolVar(&sandboxResumeMemory, "memory", false,
+		i18n.T(i18n.Msg.Sandbox.FlagMemory))
+
+	sandboxPauseCmd.Flags().BoolVar(&sandboxPauseMemory, "memory", false,
+		i18n.T(i18n.Msg.Sandbox.FlagPauseMemory))
+	sandboxPauseCmd.Flags().StringVar(&sandboxPauseMode, "mode", "",
+		i18n.T(i18n.Msg.Sandbox.FlagPauseMode))
 
 	sandboxConnectCmd.Flags().Int32VarP(&sandboxConnectTimeout, "timeout", "t", 0,
 		i18n.T(i18n.Msg.Sandbox.FlagTimeoutKeep))
+	sandboxConnectCmd.Flags().BoolVar(&sandboxConnectMemory, "memory", false,
+		i18n.T(i18n.Msg.Sandbox.FlagMemory))
 	addSessionFlags(sandboxConnectCmd.Flags(), &sandboxConnectCwd, &sandboxConnectEnv,
 		i18n.Msg.Sandbox.FlagEnvTerm, &sandboxConnectUser)
 

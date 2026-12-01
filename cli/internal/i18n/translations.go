@@ -30,10 +30,6 @@ func commonMessages() CommonMessages {
 				"It covers the full sandbox lifecycle (create, list, info, kill, pause, " +
 				"resume, connect, exec) and templates.",
 		},
-		FlagVerbose: Message{
-			ZH: "打印调试日志（含接口请求/返回）",
-			EN: "print debug logs (API requests/responses)",
-		},
 	}
 }
 
@@ -202,6 +198,10 @@ func initSandboxCommandMessages(msgs *SandboxMessages) {
 		ZH: "--lifecycle.autoresume 需要 --lifecycle.ontimeout pause",
 		EN: "--lifecycle.autoresume requires --lifecycle.ontimeout pause",
 	}
+	msgs.AutoPauseMemoryConflict = Message{
+		ZH: "--lifecycle.autopausememory=false 不能与 --lifecycle.autoresume 组合",
+		EN: "--lifecycle.autopausememory=false cannot be combined with --lifecycle.autoresume",
+	}
 	msgs.InvalidOnTimeout = Message{
 		ZH: "--lifecycle.ontimeout %q 无效（支持: pause, kill）",
 		EN: "invalid --lifecycle.ontimeout %q (supported: pause, kill)",
@@ -258,6 +258,18 @@ func initSandboxInfoKillMessages(msgs *SandboxMessages) {
 		ZH: "查看沙箱信息",
 		EN: "show information for a sandbox",
 	}
+	msgs.MetricsShort = Message{
+		ZH: "查看沙箱历史监控指标（5 秒采样）",
+		EN: "show historical metrics for a sandbox (5s sampling)",
+	}
+	msgs.MetricsFollowStopped = Message{
+		ZH: "沙箱已停止运行，指标输出结束",
+		EN: "sandbox is no longer running; metrics output stopped",
+	}
+	msgs.FlagMetricsFollow = Message{
+		ZH: "持续输出新采样，直到沙箱停止运行",
+		EN: "keep streaming new metrics until the sandbox stops running",
+	}
 	msgs.KillShort = Message{
 		ZH: "终止沙箱",
 		EN: "kill a sandbox",
@@ -296,6 +308,14 @@ func initSandboxLifecycleMessages(msgs *SandboxMessages) {
 	msgs.PauseShort = Message{
 		ZH: "暂停沙箱",
 		EN: "pause a sandbox",
+	}
+	msgs.FlagPauseMemory = Message{
+		ZH: "是否保存完整内存快照；--memory=false 只保存文件系统（恢复时冷启动）",
+		EN: "persist the full memory snapshot; --memory=false persists only the filesystem (resume cold-boots)",
+	}
+	msgs.FlagPauseMode = Message{
+		ZH: "快照类型：full 或 filesystem（filesystem 等价 --memory=false）",
+		EN: "snapshot kind: full or filesystem (filesystem equals --memory=false)",
 	}
 	msgs.Paused = Message{
 		ZH: "沙箱 %s 已被暂停",
@@ -385,9 +405,17 @@ func initSandboxExecMessages(msgs *SandboxMessages) {
 		ZH: "存活时间，单位秒（10-86400）",
 		EN: "time to live in seconds (10-86400)",
 	}
+	msgs.FlagMemory = Message{
+		ZH: "是否恢复内存快照；--memory=false 冷启动（只从文件系统恢复，丢失运行中的进程）",
+		EN: "restore the memory snapshot; --memory=false cold-boots from the filesystem (running processes are lost)",
+	}
 	msgs.InvalidTimeout = Message{
 		ZH: "timeout/duration 必须在 10-86400 秒之间，当前 %d",
 		EN: "timeout/duration must be between 10 and 86400 seconds, got %d",
+	}
+	msgs.InvalidPauseMode = Message{
+		ZH: "--mode %q 无效（支持: full, filesystem）",
+		EN: "invalid --mode %q (supported: full, filesystem)",
 	}
 	msgs.FlagMetadata = Message{
 		ZH: "元数据 key=value（可重复）",
@@ -423,6 +451,10 @@ func initSandboxSessionFlagMessages(msgs *SandboxMessages) {
 	msgs.FlagOnTimeout = Message{
 		ZH: "沙箱超时后的动作: pause 或 kill",
 		EN: "action when sandbox timeout is reached: pause or kill",
+	}
+	msgs.FlagAutoPauseMemory = Message{
+		ZH: "到期暂停的快照类型；--lifecycle.autopausememory=false 只保存文件系统（恢复时冷启动），不能与 --lifecycle.autoresume 组合",
+		EN: "snapshot kind when auto-pausing; --lifecycle.autopausememory=false persists only the filesystem (resume cold-boots), cannot be combined with --lifecycle.autoresume",
 	}
 	msgs.FlagAutoResume = Message{
 		ZH: "启用沙箱自动恢复，需要 --lifecycle.ontimeout pause",

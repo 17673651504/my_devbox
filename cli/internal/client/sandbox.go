@@ -5,7 +5,9 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/huaweicloud/devspace-devbox/cli/api/rest/manager"
@@ -65,6 +67,22 @@ func (c *Client) GetSandbox(ctx context.Context, sandboxID string) (*manager.San
 	return resp.JSON200, nil
 }
 
+// GetSandboxMetrics returns the historical metrics series of a sandbox.
+func (c *Client) GetSandboxMetrics(ctx context.Context, sandboxID string, params *manager.GetSandboxMetricsParams) ([]manager.SandboxMetricsPoint, error) {
+	resp, err := c.manager.GetSandboxMetricsWithResponse(ctx, sandboxID, params)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Client.EmptyResponseBody))
+	}
+	return *resp.JSON200, nil
+}
+
+// DeleteSandbox kills a sandbox.
 func (c *Client) DeleteSandbox(ctx context.Context, sandboxID string) error {
 	resp, err := c.manager.DeleteSandboxWithResponse(ctx, sandboxID)
 	if err != nil {
@@ -73,8 +91,20 @@ func (c *Client) DeleteSandbox(ctx context.Context, sandboxID string) error {
 	return checkStatus(resp.HTTPResponse, resp.Body)
 }
 
-func (c *Client) PauseSandbox(ctx context.Context, sandboxID string) error {
-	resp, err := c.manager.PauseSandboxWithResponse(ctx, sandboxID)
+// PauseSandbox pauses a running sandbox.
+func (c *Client) PauseSandbox(ctx context.Context, sandboxID string, body *manager.PauseSandboxJSONBody) error {
+	var err error
+	var resp *manager.PauseSandboxResponse
+	if body != nil {
+		data, marshalErr := json.Marshal(body)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		resp, err = c.manager.PauseSandboxWithBodyWithResponse(
+			ctx, sandboxID, "application/json", bytes.NewReader(data))
+	} else {
+		resp, err = c.manager.PauseSandboxWithResponse(ctx, sandboxID)
+	}
 	if err != nil {
 		return err
 	}

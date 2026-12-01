@@ -1,4 +1,6 @@
-// Package manager is the typed client for the Manager REST API; openapi.yaml is the contract.
+// Package api provides primitives to interact with the openapi HTTP API.
+//
+// Typed client for the DevBox Manager API (originally generated from openapi.yaml by oapi-codegen, now hand-maintained).
 package manager
 
 import (
@@ -16,11 +18,13 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for SandboxLifecycleOnTimeout.
 const (
 	Kill  SandboxLifecycleOnTimeout = "kill"
 	Pause SandboxLifecycleOnTimeout = "pause"
 )
 
+// Valid indicates whether the value is a known member of the SandboxLifecycleOnTimeout enum.
 func (e SandboxLifecycleOnTimeout) Valid() bool {
 	switch e {
 	case Kill:
@@ -32,11 +36,13 @@ func (e SandboxLifecycleOnTimeout) Valid() bool {
 	}
 }
 
+// Defines values for SandboxState.
 const (
 	Paused  SandboxState = "paused"
 	Running SandboxState = "running"
 )
 
+// Valid indicates whether the value is a known member of the SandboxState enum.
 func (e SandboxState) Valid() bool {
 	switch e {
 	case Paused:
@@ -48,12 +54,18 @@ func (e SandboxState) Valid() bool {
 	}
 }
 
+// Error defines model for Error.
 type Error struct {
 	Error   string `json:"error"`
 	Message string `json:"message"`
 }
 
+// NewSandbox defines model for NewSandbox.
 type NewSandbox struct {
+	// AutoPauseMemory The snapshot kind taken when the sandbox auto-pauses on
+	// timeout; false persists only the filesystem and cannot be combined with
+	// autoResume.
+	AutoPauseMemory *bool `json:"autoPauseMemory,omitempty"`
 	// BuildID Optional pinned build; defaults to the latest build of the selected template.
 	BuildID    *string            `json:"buildID,omitempty"`
 	EnvVars    *map[string]string `json:"envVars,omitempty"`
@@ -64,11 +76,13 @@ type NewSandbox struct {
 	Timeout    *int32             `json:"timeout,omitempty"`
 }
 
+// SandboxNetwork defines model for SandboxNetwork.
 type SandboxNetwork struct {
 	// AllowPublicTraffic Whether the sandbox may send and receive public network traffic.
 	AllowPublicTraffic bool `json:"allowPublicTraffic"`
 }
 
+// Sandbox defines model for Sandbox.
 type Sandbox struct {
 	ConnectToken *string `json:"connectToken,omitempty"`
 	CpuCount     int32   `json:"cpuCount"`
@@ -90,15 +104,43 @@ type Sandbox struct {
 	TunnelId        *string            `json:"tunnelId,omitempty"`
 }
 
+// SandboxLifecycle defines model for SandboxLifecycle.
 type SandboxLifecycle struct {
 	AutoResume bool                      `json:"autoResume"`
 	OnTimeout  SandboxLifecycleOnTimeout `json:"onTimeout"`
 }
 
+// SandboxLifecycleOnTimeout defines model for SandboxLifecycle.OnTimeout.
 type SandboxLifecycleOnTimeout string
 
+// SandboxState defines model for SandboxState.
 type SandboxState string
 
+// SandboxMetricsPoint defines model for SandboxMetricsPoint.
+type SandboxMetricsPoint struct {
+	CpuCount          int32      `json:"cpuCount"`
+	CpuPossible       *int32     `json:"cpuPossible,omitempty"`
+	CpuTarget         *int32     `json:"cpuTarget,omitempty"`
+	CpuTargetAttempts *int32     `json:"cpuTargetAttempts,omitempty"`
+	CpuUsedPct        float32    `json:"cpuUsedPct"`
+	CpuWritePendingMs *int64     `json:"cpuWritePendingMs,omitempty"`
+	DiskTotal         int64      `json:"diskTotal"`
+	DiskUsed          int64      `json:"diskUsed"`
+	EnvdVersion       *string    `json:"envdVersion,omitempty"`
+	MemCache          int64      `json:"memCache"`
+	MemTotal          int64      `json:"memTotal"`
+	MemUsed           int64      `json:"memUsed"`
+	Timestamp         *time.Time `json:"timestamp,omitempty"`
+	TimestampUnix     int64      `json:"timestampUnix"`
+}
+
+// GetSandboxMetricsParams defines parameters for GetSandboxMetrics.
+type GetSandboxMetricsParams struct {
+	Start *int64 `form:"start,omitempty" json:"start,omitempty"`
+	End   *int64 `form:"end,omitempty" json:"end,omitempty"`
+}
+
+// Template defines model for Template.
 type Template struct {
 	Aliases    []string `json:"aliases"`
 	BuildID    string   `json:"buildID"`
@@ -109,26 +151,46 @@ type Template struct {
 	TemplateID string   `json:"templateID"`
 }
 
+// TimeoutOption defines model for TimeoutOption.
 type TimeoutOption struct {
-	Timeout *int32 `json:"timeout,omitempty"`
+	Timeout *int32  `json:"timeout,omitempty"`
+	Memory  *bool   `json:"memory,omitempty"`
+	Mode    *string `json:"mode,omitempty"`
 }
 
+// PauseSandboxJSONBody defines the optional pause request body: the snapshot
+// kind taken of the sandbox. memory=false (or mode="filesystem") persists only
+// the filesystem; the sandbox cold-boots on resume.
+type PauseSandboxJSONBody struct {
+	Memory *bool   `json:"memory,omitempty"`
+	Mode   *string `json:"mode,omitempty"`
+}
+
+// SandboxID defines model for SandboxID.
 type SandboxID = string
 
+// BadRequest defines model for BadRequest.
 type BadRequest = Error
 
+// Conflict defines model for Conflict.
 type Conflict = Error
 
+// Forbidden defines model for Forbidden.
 type Forbidden = Error
 
+// NotFound defines model for NotFound.
 type NotFound = Error
 
+// RateLimited defines model for RateLimited.
 type RateLimited = Error
 
+// Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
 
+// Unavailable defines model for Unavailable.
 type Unavailable = Error
 
+// ListSandboxesParams defines parameters for ListSandboxes.
 type ListSandboxesParams struct {
 	Metadata     *string         `form:"metadata,omitempty" json:"metadata,omitempty"`
 	State        *[]SandboxState `form:"state,omitempty" json:"state,omitempty"`
@@ -139,63 +201,81 @@ type ListSandboxesParams struct {
 	Limit        *int            `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// RefreshSandboxJSONBody defines parameters for RefreshSandbox.
 type RefreshSandboxJSONBody struct {
 	Duration int32 `json:"duration"`
 }
 
+// CreateSandboxJSONRequestBody defines body for CreateSandbox for application/json ContentType.
 type CreateSandboxJSONRequestBody = NewSandbox
 
+// ConnectSandboxJSONRequestBody defines body for ConnectSandbox for application/json ContentType.
 type ConnectSandboxJSONRequestBody = TimeoutOption
 
+// RefreshSandboxJSONRequestBody defines body for RefreshSandbox for application/json ContentType.
 type RefreshSandboxJSONRequestBody RefreshSandboxJSONBody
 
+// ResumeSandboxJSONRequestBody defines body for ResumeSandbox for application/json ContentType.
 type ResumeSandboxJSONRequestBody = TimeoutOption
 
+// SetSandboxTimeoutJSONRequestBody defines body for SetSandboxTimeout for application/json ContentType.
 type SetSandboxTimeoutJSONRequestBody = TimeoutOption
 
-// RequestEditorFn mutates an outgoing request before it is sent.
+// RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
 
-// HttpRequestDoer performs HTTP requests; *http.Client implements it.
+// HttpRequestDoer performs HTTP requests.
+//
+// The standard http.Client implements this interface.
 type HttpRequestDoer interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
-// Client is a typed HTTP client for the Manager API.
+// Client which conforms to the OpenAPI3 specification for this service.
 type Client struct {
-	// Server is the API base URL; operation paths are appended to it.
+	// The endpoint of the server conforming to this interface, with scheme,
+	// https://api.deepmap.com for example. This can contain a path relative
+	// to the server, such as https://api.deepmap.com/dev-test, and all the
+	// paths in the swagger spec will be appended to the server.
 	Server string
 
-	// Client sends the requests; defaults to a plain *http.Client.
+	// Doer for performing requests, typically a *http.Client with any
+	// customized settings, such as certificate chains.
 	Client HttpRequestDoer
 
-	// RequestEditors mutate each request before it is sent.
+	// A list of callbacks for modifying requests which are generated before sending over
+	// the network.
 	RequestEditors []RequestEditorFn
 }
 
-// ClientOption customizes a Client at construction.
+// ClientOption allows setting custom parameters during construction
 type ClientOption func(*Client) error
 
-// NewClient builds a Client for server, adding a trailing slash to Server.
+// NewClient creates a new Client, with reasonable defaults
 func NewClient(server string, opts ...ClientOption) (*Client, error) {
+	// create a client with sane default values
 	client := Client{
 		Server: server,
 	}
+	// mutate client and add all optional params
 	for _, o := range opts {
 		if err := o(&client); err != nil {
 			return nil, err
 		}
 	}
+	// ensure the server URL always has a trailing slash
 	if !strings.HasSuffix(client.Server, "/") {
 		client.Server += "/"
 	}
+	// create httpClient, if not already present
 	if client.Client == nil {
 		client.Client = &http.Client{}
 	}
 	return &client, nil
 }
 
-// WithHTTPClient overrides the default Doer; useful for tests.
+// WithHTTPClient allows overriding the default Doer, which is
+// automatically created using http.Client. This is useful for tests.
 func WithHTTPClient(doer HttpRequestDoer) ClientOption {
 	return func(c *Client) error {
 		c.Client = doer
@@ -203,7 +283,8 @@ func WithHTTPClient(doer HttpRequestDoer) ClientOption {
 	}
 }
 
-// WithRequestEditorFn registers a hook that runs before each request is sent.
+// WithRequestEditorFn allows setting up a callback function, which will be
+// called right before sending the request. This can be used to mutate the request.
 func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 	return func(c *Client) error {
 		c.RequestEditors = append(c.RequestEditors, fn)
@@ -211,54 +292,73 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 	}
 }
 
+// ClientInterface is the interface specification for the client above.
 type ClientInterface interface {
 
-	// ListSandboxes sends GET /sandboxes.
+	// ListSandboxes performs a GET /sandboxes (the `ListSandboxes` operationId) request.
 	ListSandboxes(ctx context.Context, params *ListSandboxesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateSandboxWithBody sends POST /sandboxes with a caller-supplied content type.
+	// CreateSandboxWithBody performs a POST /sandboxes (the `CreateSandbox` operationId) request,
+	// with any type of body and a specified content type.
 	CreateSandboxWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateSandbox sends POST /sandboxes with a JSON body.
+	// CreateSandbox performs a POST /sandboxes (the `CreateSandbox` operationId) request.
+	// Takes a body of the `application/json` content type.
 	CreateSandbox(ctx context.Context, body CreateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DeleteSandbox sends DELETE /sandboxes/{sandboxID}.
+	// DeleteSandbox performs a DELETE /sandboxes/{sandboxID} (the `DeleteSandbox` operationId) request.
 	DeleteSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetSandbox sends GET /sandboxes/{sandboxID}.
+	// GetSandbox performs a GET /sandboxes/{sandboxID} (the `GetSandbox` operationId) request.
 	GetSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ConnectSandboxWithBody sends POST /sandboxes/{sandboxID}/connect with a caller-supplied content type.
+	// GetSandboxMetrics performs a GET /sandboxes/{sandboxID}/metrics (the `GetSandboxMetrics` operationId) request.
+	GetSandboxMetrics(ctx context.Context, sandboxID SandboxID, params *GetSandboxMetricsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConnectSandboxWithBody performs a POST /sandboxes/{sandboxID}/connect (the `ConnectSandbox` operationId) request,
+	// with any type of body and a specified content type.
 	ConnectSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ConnectSandbox sends POST /sandboxes/{sandboxID}/connect with a JSON body.
+	// ConnectSandbox performs a POST /sandboxes/{sandboxID}/connect (the `ConnectSandbox` operationId) request.
+	// Takes a body of the `application/json` content type.
 	ConnectSandbox(ctx context.Context, sandboxID SandboxID, body ConnectSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PauseSandbox sends POST /sandboxes/{sandboxID}/pause.
+	// PauseSandbox performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request.
 	PauseSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RefreshSandboxWithBody sends POST /sandboxes/{sandboxID}/refreshes with a caller-supplied content type.
+	// PauseSandboxWithBody performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request,
+	// with any type of body and a specified content type.
+	PauseSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RefreshSandboxWithBody performs a POST /sandboxes/{sandboxID}/refreshes (the `RefreshSandbox` operationId) request,
+	// with any type of body and a specified content type.
 	RefreshSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RefreshSandbox sends POST /sandboxes/{sandboxID}/refreshes with a JSON body.
+	// RefreshSandbox performs a POST /sandboxes/{sandboxID}/refreshes (the `RefreshSandbox` operationId) request.
+	// Takes a body of the `application/json` content type.
 	RefreshSandbox(ctx context.Context, sandboxID SandboxID, body RefreshSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ResumeSandboxWithBody sends POST /sandboxes/{sandboxID}/resume with a caller-supplied content type.
+	// ResumeSandboxWithBody performs a POST /sandboxes/{sandboxID}/resume (the `ResumeSandbox` operationId) request,
+	// with any type of body and a specified content type.
 	ResumeSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ResumeSandbox sends POST /sandboxes/{sandboxID}/resume with a JSON body.
+	// ResumeSandbox performs a POST /sandboxes/{sandboxID}/resume (the `ResumeSandbox` operationId) request.
+	// Takes a body of the `application/json` content type.
 	ResumeSandbox(ctx context.Context, sandboxID SandboxID, body ResumeSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetSandboxTimeoutWithBody sends POST /sandboxes/{sandboxID}/timeout with a caller-supplied content type.
+	// SetSandboxTimeoutWithBody performs a POST /sandboxes/{sandboxID}/timeout (the `SetSandboxTimeout` operationId) request,
+	// with any type of body and a specified content type.
 	SetSandboxTimeoutWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetSandboxTimeout sends POST /sandboxes/{sandboxID}/timeout with a JSON body.
+	// SetSandboxTimeout performs a POST /sandboxes/{sandboxID}/timeout (the `SetSandboxTimeout` operationId) request.
+	// Takes a body of the `application/json` content type.
 	SetSandboxTimeout(ctx context.Context, sandboxID SandboxID, body SetSandboxTimeoutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListTemplates sends GET /templates.
+	// ListTemplates performs a GET /templates (the `ListTemplates` operationId) request.
 	ListTemplates(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
+// ListSandboxes performs a GET /sandboxes (the `ListSandboxes` operationId) request.
 func (c *Client) ListSandboxes(ctx context.Context, params *ListSandboxesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListSandboxesRequest(c.Server, params)
 	if err != nil {
@@ -271,6 +371,8 @@ func (c *Client) ListSandboxes(ctx context.Context, params *ListSandboxesParams,
 	return c.Client.Do(req)
 }
 
+// CreateSandboxWithBody performs a POST /sandboxes (the `CreateSandbox` operationId) request,
+// with any type of body and a specified content type.
 func (c *Client) CreateSandboxWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateSandboxRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -283,6 +385,8 @@ func (c *Client) CreateSandboxWithBody(ctx context.Context, contentType string, 
 	return c.Client.Do(req)
 }
 
+// CreateSandbox performs a POST /sandboxes (the `CreateSandbox` operationId) request.
+// Takes a body of the `application/json` content type.
 func (c *Client) CreateSandbox(ctx context.Context, body CreateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateSandboxRequest(c.Server, body)
 	if err != nil {
@@ -295,6 +399,7 @@ func (c *Client) CreateSandbox(ctx context.Context, body CreateSandboxJSONReques
 	return c.Client.Do(req)
 }
 
+// DeleteSandbox performs a DELETE /sandboxes/{sandboxID} (the `DeleteSandbox` operationId) request.
 func (c *Client) DeleteSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeleteSandboxRequest(c.Server, sandboxID)
 	if err != nil {
@@ -307,6 +412,7 @@ func (c *Client) DeleteSandbox(ctx context.Context, sandboxID SandboxID, reqEdit
 	return c.Client.Do(req)
 }
 
+// GetSandbox performs a GET /sandboxes/{sandboxID} (the `GetSandbox` operationId) request.
 func (c *Client) GetSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSandboxRequest(c.Server, sandboxID)
 	if err != nil {
@@ -319,6 +425,21 @@ func (c *Client) GetSandbox(ctx context.Context, sandboxID SandboxID, reqEditors
 	return c.Client.Do(req)
 }
 
+// GetSandboxMetrics performs a GET /sandboxes/{sandboxID}/metrics (the `GetSandboxMetrics` operationId) request.
+func (c *Client) GetSandboxMetrics(ctx context.Context, sandboxID SandboxID, params *GetSandboxMetricsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSandboxMetricsRequest(c.Server, sandboxID, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ConnectSandboxWithBody performs a POST /sandboxes/{sandboxID}/connect (the `ConnectSandbox` operationId) request,
+// with any type of body and a specified content type.
 func (c *Client) ConnectSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewConnectSandboxRequestWithBody(c.Server, sandboxID, contentType, body)
 	if err != nil {
@@ -331,6 +452,8 @@ func (c *Client) ConnectSandboxWithBody(ctx context.Context, sandboxID SandboxID
 	return c.Client.Do(req)
 }
 
+// ConnectSandbox performs a POST /sandboxes/{sandboxID}/connect (the `ConnectSandbox` operationId) request.
+// Takes a body of the `application/json` content type.
 func (c *Client) ConnectSandbox(ctx context.Context, sandboxID SandboxID, body ConnectSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewConnectSandboxRequest(c.Server, sandboxID, body)
 	if err != nil {
@@ -343,6 +466,7 @@ func (c *Client) ConnectSandbox(ctx context.Context, sandboxID SandboxID, body C
 	return c.Client.Do(req)
 }
 
+// PauseSandbox performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request.
 func (c *Client) PauseSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPauseSandboxRequest(c.Server, sandboxID)
 	if err != nil {
@@ -355,6 +479,22 @@ func (c *Client) PauseSandbox(ctx context.Context, sandboxID SandboxID, reqEdito
 	return c.Client.Do(req)
 }
 
+// PauseSandboxWithBody performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) PauseSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseSandboxRequestWithBody(c.Server, sandboxID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RefreshSandboxWithBody performs a POST /sandboxes/{sandboxID}/refreshes (the `RefreshSandbox` operationId) request,
+// with any type of body and a specified content type.
 func (c *Client) RefreshSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRefreshSandboxRequestWithBody(c.Server, sandboxID, contentType, body)
 	if err != nil {
@@ -367,6 +507,8 @@ func (c *Client) RefreshSandboxWithBody(ctx context.Context, sandboxID SandboxID
 	return c.Client.Do(req)
 }
 
+// RefreshSandbox performs a POST /sandboxes/{sandboxID}/refreshes (the `RefreshSandbox` operationId) request.
+// Takes a body of the `application/json` content type.
 func (c *Client) RefreshSandbox(ctx context.Context, sandboxID SandboxID, body RefreshSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRefreshSandboxRequest(c.Server, sandboxID, body)
 	if err != nil {
@@ -379,6 +521,8 @@ func (c *Client) RefreshSandbox(ctx context.Context, sandboxID SandboxID, body R
 	return c.Client.Do(req)
 }
 
+// ResumeSandboxWithBody performs a POST /sandboxes/{sandboxID}/resume (the `ResumeSandbox` operationId) request,
+// with any type of body and a specified content type.
 func (c *Client) ResumeSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewResumeSandboxRequestWithBody(c.Server, sandboxID, contentType, body)
 	if err != nil {
@@ -391,6 +535,8 @@ func (c *Client) ResumeSandboxWithBody(ctx context.Context, sandboxID SandboxID,
 	return c.Client.Do(req)
 }
 
+// ResumeSandbox performs a POST /sandboxes/{sandboxID}/resume (the `ResumeSandbox` operationId) request.
+// Takes a body of the `application/json` content type.
 func (c *Client) ResumeSandbox(ctx context.Context, sandboxID SandboxID, body ResumeSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewResumeSandboxRequest(c.Server, sandboxID, body)
 	if err != nil {
@@ -403,6 +549,8 @@ func (c *Client) ResumeSandbox(ctx context.Context, sandboxID SandboxID, body Re
 	return c.Client.Do(req)
 }
 
+// SetSandboxTimeoutWithBody performs a POST /sandboxes/{sandboxID}/timeout (the `SetSandboxTimeout` operationId) request,
+// with any type of body and a specified content type.
 func (c *Client) SetSandboxTimeoutWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetSandboxTimeoutRequestWithBody(c.Server, sandboxID, contentType, body)
 	if err != nil {
@@ -415,6 +563,8 @@ func (c *Client) SetSandboxTimeoutWithBody(ctx context.Context, sandboxID Sandbo
 	return c.Client.Do(req)
 }
 
+// SetSandboxTimeout performs a POST /sandboxes/{sandboxID}/timeout (the `SetSandboxTimeout` operationId) request.
+// Takes a body of the `application/json` content type.
 func (c *Client) SetSandboxTimeout(ctx context.Context, sandboxID SandboxID, body SetSandboxTimeoutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetSandboxTimeoutRequest(c.Server, sandboxID, body)
 	if err != nil {
@@ -427,6 +577,7 @@ func (c *Client) SetSandboxTimeout(ctx context.Context, sandboxID SandboxID, bod
 	return c.Client.Do(req)
 }
 
+// ListTemplates performs a GET /templates (the `ListTemplates` operationId) request.
 func (c *Client) ListTemplates(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListTemplatesRequest(c.Server)
 	if err != nil {
@@ -439,7 +590,9 @@ func (c *Client) ListTemplates(ctx context.Context, reqEditors ...RequestEditorF
 	return c.Client.Do(req)
 }
 
-// newOperationRequest builds a request for a path relative to server; "/" paths get a "." prefix.
+// newOperationRequest builds an http.Request for an operation path relative to
+// the server URL. Relative operation paths are prefixed with "." before being
+// resolved against the server URL (oapi-codegen convention).
 func newOperationRequest(server, method, operationPath string, body io.Reader) (*http.Request, error) {
 	serverURL, err := url.Parse(server)
 	if err != nil {
@@ -455,6 +608,7 @@ func newOperationRequest(server, method, operationPath string, body io.Reader) (
 	return http.NewRequest(method, queryURL.String(), body)
 }
 
+// NewListSandboxesRequest constructs an http.Request for the ListSandboxes method
 func NewListSandboxesRequest(server string, params *ListSandboxesParams) (*http.Request, error) {
 	req, err := newOperationRequest(server, http.MethodGet, "/sandboxes", nil)
 	if err != nil {
@@ -462,8 +616,12 @@ func NewListSandboxesRequest(server string, params *ListSandboxesParams) (*http.
 	}
 
 	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
 		queryValues := req.URL.Query()
-		// rawQueryFragments holds pre-encoded styled params so literal commas stay delimiters.
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (eg. "color=blue,black,brown").
 		var rawQueryFragments []string
 
 		for _, qp := range []struct {
@@ -480,7 +638,8 @@ func NewListSandboxesRequest(server string, params *ListSandboxesParams) (*http.
 			{"nextToken", params.NextToken, "string", true},
 			{"limit", params.Limit, "integer", true},
 		} {
-			// A typed nil pointer in an interface is != nil; check Kind/IsNil.
+			// A typed nil pointer stored in an interface still compares
+			// != nil; check via reflect Kind/IsNil instead.
 			if v := reflect.ValueOf(qp.value); v.Kind() == reflect.Pointer && v.IsNil() {
 				continue
 			}
@@ -500,6 +659,7 @@ func NewListSandboxesRequest(server string, params *ListSandboxesParams) (*http.
 	return req, nil
 }
 
+// NewCreateSandboxRequest calls the generic CreateSandbox builder with application/json body
 func NewCreateSandboxRequest(server string, body CreateSandboxJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
@@ -510,6 +670,7 @@ func NewCreateSandboxRequest(server string, body CreateSandboxJSONRequestBody) (
 	return NewCreateSandboxRequestWithBody(server, "application/json", bodyReader)
 }
 
+// NewCreateSandboxRequestWithBody constructs an http.Request for the CreateSandbox method, with any body, and a specified content type
 func NewCreateSandboxRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
@@ -523,6 +684,7 @@ func NewCreateSandboxRequestWithBody(server string, contentType string, body io.
 	return req, nil
 }
 
+// NewDeleteSandboxRequest constructs an http.Request for the DeleteSandbox method
 func NewDeleteSandboxRequest(server string, sandboxID SandboxID) (*http.Request, error) {
 	var err error
 
@@ -541,6 +703,7 @@ func NewDeleteSandboxRequest(server string, sandboxID SandboxID) (*http.Request,
 	return req, nil
 }
 
+// NewGetSandboxRequest constructs an http.Request for the GetSandbox method
 func NewGetSandboxRequest(server string, sandboxID SandboxID) (*http.Request, error) {
 	var err error
 
@@ -559,6 +722,57 @@ func NewGetSandboxRequest(server string, sandboxID SandboxID) (*http.Request, er
 	return req, nil
 }
 
+// NewGetSandboxMetricsRequest generates requests for GetSandboxMetrics (GET /sandboxes/{sandboxID}/metrics).
+func NewGetSandboxMetricsRequest(server string, sandboxID SandboxID, params *GetSandboxMetricsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "sandboxID", sandboxID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := newOperationRequest(server, http.MethodGet, fmt.Sprintf("/sandboxes/%s/metrics", pathParam0), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := req.URL.Query()
+		var rawQueryFragments []string
+
+		for _, qp := range []struct {
+			name    string
+			value   any
+			typ     string
+			explode bool
+		}{
+			{"start", params.Start, "integer", true},
+			{"end", params.End, "integer", true},
+		} {
+			// A typed nil pointer stored in an interface still compares
+			// != nil; check via reflect Kind/IsNil instead.
+			if v := reflect.ValueOf(qp.value); v.Kind() == reflect.Pointer && v.IsNil() {
+				continue
+			}
+			queryFrag, err := runtime.StyleParamWithOptions("form", qp.explode, qp.name, qp.value, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: qp.typ, Format: ""})
+			if err != nil {
+				return nil, err
+			}
+			rawQueryFragments = append(rawQueryFragments, strings.Split(queryFrag, "&")...)
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		req.URL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	return req, nil
+}
+
+// NewConnectSandboxRequest calls the generic ConnectSandbox builder with application/json body
 func NewConnectSandboxRequest(server string, sandboxID SandboxID, body ConnectSandboxJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
@@ -569,6 +783,7 @@ func NewConnectSandboxRequest(server string, sandboxID SandboxID, body ConnectSa
 	return NewConnectSandboxRequestWithBody(server, sandboxID, "application/json", bodyReader)
 }
 
+// NewConnectSandboxRequestWithBody constructs an http.Request for the ConnectSandbox method, with any body, and a specified content type
 func NewConnectSandboxRequestWithBody(server string, sandboxID SandboxID, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
@@ -589,6 +804,7 @@ func NewConnectSandboxRequestWithBody(server string, sandboxID SandboxID, conten
 	return req, nil
 }
 
+// NewPauseSandboxRequest constructs an http.Request for the PauseSandbox method
 func NewPauseSandboxRequest(server string, sandboxID SandboxID) (*http.Request, error) {
 	var err error
 
@@ -607,6 +823,27 @@ func NewPauseSandboxRequest(server string, sandboxID SandboxID) (*http.Request, 
 	return req, nil
 }
 
+// NewPauseSandboxRequestWithBody generates requests with any type of body.
+func NewPauseSandboxRequestWithBody(server string, sandboxID SandboxID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "sandboxID", sandboxID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := newOperationRequest(server, http.MethodPost, fmt.Sprintf("/sandboxes/%s/pause", pathParam0), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+	return req, nil
+}
+
+// NewRefreshSandboxRequest calls the generic RefreshSandbox builder with application/json body
 func NewRefreshSandboxRequest(server string, sandboxID SandboxID, body RefreshSandboxJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
@@ -617,6 +854,7 @@ func NewRefreshSandboxRequest(server string, sandboxID SandboxID, body RefreshSa
 	return NewRefreshSandboxRequestWithBody(server, sandboxID, "application/json", bodyReader)
 }
 
+// NewRefreshSandboxRequestWithBody constructs an http.Request for the RefreshSandbox method, with any body, and a specified content type
 func NewRefreshSandboxRequestWithBody(server string, sandboxID SandboxID, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
@@ -637,6 +875,7 @@ func NewRefreshSandboxRequestWithBody(server string, sandboxID SandboxID, conten
 	return req, nil
 }
 
+// NewResumeSandboxRequest calls the generic ResumeSandbox builder with application/json body
 func NewResumeSandboxRequest(server string, sandboxID SandboxID, body ResumeSandboxJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
@@ -647,6 +886,7 @@ func NewResumeSandboxRequest(server string, sandboxID SandboxID, body ResumeSand
 	return NewResumeSandboxRequestWithBody(server, sandboxID, "application/json", bodyReader)
 }
 
+// NewResumeSandboxRequestWithBody constructs an http.Request for the ResumeSandbox method, with any body, and a specified content type
 func NewResumeSandboxRequestWithBody(server string, sandboxID SandboxID, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
@@ -667,6 +907,7 @@ func NewResumeSandboxRequestWithBody(server string, sandboxID SandboxID, content
 	return req, nil
 }
 
+// NewSetSandboxTimeoutRequest calls the generic SetSandboxTimeout builder with application/json body
 func NewSetSandboxTimeoutRequest(server string, sandboxID SandboxID, body SetSandboxTimeoutJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
@@ -677,6 +918,7 @@ func NewSetSandboxTimeoutRequest(server string, sandboxID SandboxID, body SetSan
 	return NewSetSandboxTimeoutRequestWithBody(server, sandboxID, "application/json", bodyReader)
 }
 
+// NewSetSandboxTimeoutRequestWithBody constructs an http.Request for the SetSandboxTimeout method, with any body, and a specified content type
 func NewSetSandboxTimeoutRequestWithBody(server string, sandboxID SandboxID, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
@@ -697,6 +939,7 @@ func NewSetSandboxTimeoutRequestWithBody(server string, sandboxID SandboxID, con
 	return req, nil
 }
 
+// NewListTemplatesRequest constructs an http.Request for the ListTemplates method
 func NewListTemplatesRequest(server string) (*http.Request, error) {
 	var err error
 
@@ -722,11 +965,13 @@ func (c *Client) applyEditors(ctx context.Context, req *http.Request, additional
 	return nil
 }
 
-// ClientWithResponses parses responses into typed wrappers.
+// ClientWithResponses builds on ClientInterface to offer response payloads
 type ClientWithResponses struct {
 	ClientInterface
 }
 
+// NewClientWithResponses creates a new ClientWithResponses, which wraps
+// Client with return type handling
 func NewClientWithResponses(server string, opts ...ClientOption) (*ClientWithResponses, error) {
 	client, err := NewClient(server, opts...)
 	if err != nil {
@@ -735,55 +980,96 @@ func NewClientWithResponses(server string, opts ...ClientOption) (*ClientWithRes
 	return &ClientWithResponses{client}, nil
 }
 
+// ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
-	// ListSandboxesWithResponse sends GET /sandboxes and parses the typed response.
+	// ListSandboxesWithResponse performs a GET /sandboxes (the `ListSandboxes` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
 	ListSandboxesWithResponse(ctx context.Context, params *ListSandboxesParams, reqEditors ...RequestEditorFn) (*ListSandboxesResponse, error)
 
-	// CreateSandboxWithBodyWithResponse sends POST /sandboxes with a caller-supplied content type and parses the response.
+	// CreateSandboxWithBodyWithResponse performs a POST /sandboxes (the `CreateSandbox` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
 	CreateSandboxWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSandboxResponse, error)
 
-	// CreateSandboxWithResponse sends POST /sandboxes with a JSON body and parses the typed response.
+	// CreateSandboxWithResponse performs a POST /sandboxes (the `CreateSandbox` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	CreateSandboxWithResponse(ctx context.Context, body CreateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSandboxResponse, error)
 
-	// DeleteSandboxWithResponse sends DELETE /sandboxes/{sandboxID} and parses the typed response.
+	// DeleteSandboxWithResponse performs a DELETE /sandboxes/{sandboxID} (the `DeleteSandbox` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
 	DeleteSandboxWithResponse(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*DeleteSandboxResponse, error)
 
-	// GetSandboxWithResponse sends GET /sandboxes/{sandboxID} and parses the typed response.
+	// GetSandboxWithResponse performs a GET /sandboxes/{sandboxID} (the `GetSandbox` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
 	GetSandboxWithResponse(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*GetSandboxResponse, error)
 
-	// ConnectSandboxWithBodyWithResponse sends POST /sandboxes/{sandboxID}/connect with a caller-supplied content type and parses the response.
+	// GetSandboxMetricsWithResponse performs a GET /sandboxes/{sandboxID}/metrics (the `GetSandboxMetrics` operationId) request,
+	// and returns a wrapper object for the known response body format(s).
+	GetSandboxMetricsWithResponse(ctx context.Context, sandboxID SandboxID, params *GetSandboxMetricsParams, reqEditors ...RequestEditorFn) (*GetSandboxMetricsResponse, error)
+
+	// ConnectSandboxWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/connect (the `ConnectSandbox` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
 	ConnectSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConnectSandboxResponse, error)
 
-	// ConnectSandboxWithResponse sends POST /sandboxes/{sandboxID}/connect with a JSON body and parses the typed response.
+	// ConnectSandboxWithResponse performs a POST /sandboxes/{sandboxID}/connect (the `ConnectSandbox` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	ConnectSandboxWithResponse(ctx context.Context, sandboxID SandboxID, body ConnectSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*ConnectSandboxResponse, error)
 
-	// PauseSandboxWithResponse sends POST /sandboxes/{sandboxID}/pause and parses the typed response.
+	// PauseSandboxWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	PauseSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error)
+
+	// PauseSandboxWithResponse performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
 	PauseSandboxWithResponse(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error)
 
-	// RefreshSandboxWithBodyWithResponse sends POST /sandboxes/{sandboxID}/refreshes with a caller-supplied content type and parses the response.
+	// RefreshSandboxWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/refreshes (the `RefreshSandbox` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
 	RefreshSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RefreshSandboxResponse, error)
 
-	// RefreshSandboxWithResponse sends POST /sandboxes/{sandboxID}/refreshes with a JSON body and parses the typed response.
+	// RefreshSandboxWithResponse performs a POST /sandboxes/{sandboxID}/refreshes (the `RefreshSandbox` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	RefreshSandboxWithResponse(ctx context.Context, sandboxID SandboxID, body RefreshSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*RefreshSandboxResponse, error)
 
-	// ResumeSandboxWithBodyWithResponse sends POST /sandboxes/{sandboxID}/resume with a caller-supplied content type and parses the response.
+	// ResumeSandboxWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/resume (the `ResumeSandbox` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
 	ResumeSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResumeSandboxResponse, error)
 
-	// ResumeSandboxWithResponse sends POST /sandboxes/{sandboxID}/resume with a JSON body and parses the typed response.
+	// ResumeSandboxWithResponse performs a POST /sandboxes/{sandboxID}/resume (the `ResumeSandbox` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	ResumeSandboxWithResponse(ctx context.Context, sandboxID SandboxID, body ResumeSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*ResumeSandboxResponse, error)
 
-	// SetSandboxTimeoutWithBodyWithResponse sends POST /sandboxes/{sandboxID}/timeout with a caller-supplied content type and parses the response.
+	// SetSandboxTimeoutWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/timeout (the `SetSandboxTimeout` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
 	SetSandboxTimeoutWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetSandboxTimeoutResponse, error)
 
-	// SetSandboxTimeoutWithResponse sends POST /sandboxes/{sandboxID}/timeout with a JSON body and parses the typed response.
+	// SetSandboxTimeoutWithResponse performs a POST /sandboxes/{sandboxID}/timeout (the `SetSandboxTimeout` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	SetSandboxTimeoutWithResponse(ctx context.Context, sandboxID SandboxID, body SetSandboxTimeoutJSONRequestBody, reqEditors ...RequestEditorFn) (*SetSandboxTimeoutResponse, error)
 
-	// ListTemplatesWithResponse sends GET /templates and parses the typed response.
+	// ListTemplatesWithResponse performs a GET /templates (the `ListTemplates` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
 	ListTemplatesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListTemplatesResponse, error)
 }
 
-// ListSandboxesResponse200Headers are the declared headers of a ListSandboxes 200 response.
+// ListSandboxesResponse200Headers the declared response headers of an HTTP 200 response for ListSandboxes
 type ListSandboxesResponse200Headers struct {
 	XNextToken    *string
 	XTotalRunning *int
@@ -792,28 +1078,37 @@ type ListSandboxesResponse200Headers struct {
 type ListSandboxesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *[]Sandbox
-	JSON400      *BadRequest
-	JSON401      *Unauthorized
-	Headers200   *ListSandboxesResponse200Headers
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]Sandbox
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *ListSandboxesResponse200Headers
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r ListSandboxesResponse) GetJSON200() *[]Sandbox {
 	return r.JSON200
 }
 
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
 func (r ListSandboxesResponse) GetJSON400() *BadRequest {
 	return r.JSON400
 }
 
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
 func (r ListSandboxesResponse) GetJSON401() *Unauthorized {
 	return r.JSON401
 }
 
+// GetBody returns the raw response body bytes
 func (r ListSandboxesResponse) GetBody() []byte {
 	return r.Body
 }
 
+// Status returns HTTPResponse.Status
 func (r ListSandboxesResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
@@ -821,6 +1116,7 @@ func (r ListSandboxesResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
 func (r ListSandboxesResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -828,6 +1124,7 @@ func (r ListSandboxesResponse) StatusCode() int {
 	return 0
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListSandboxesResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
@@ -838,42 +1135,56 @@ func (r ListSandboxesResponse) ContentType() string {
 type CreateSandboxResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON201      *Sandbox
-	JSON400      *BadRequest
-	JSON401      *Unauthorized
-	JSON404      *NotFound
-	JSON429      *RateLimited
-	JSON503      *Unavailable
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Sandbox
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *RateLimited
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Unavailable
 }
 
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
 func (r CreateSandboxResponse) GetJSON201() *Sandbox {
 	return r.JSON201
 }
 
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
 func (r CreateSandboxResponse) GetJSON400() *BadRequest {
 	return r.JSON400
 }
 
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
 func (r CreateSandboxResponse) GetJSON401() *Unauthorized {
 	return r.JSON401
 }
 
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r CreateSandboxResponse) GetJSON404() *NotFound {
 	return r.JSON404
 }
 
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
 func (r CreateSandboxResponse) GetJSON429() *RateLimited {
 	return r.JSON429
 }
 
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
 func (r CreateSandboxResponse) GetJSON503() *Unavailable {
 	return r.JSON503
 }
 
+// GetBody returns the raw response body bytes
 func (r CreateSandboxResponse) GetBody() []byte {
 	return r.Body
 }
 
+// Status returns HTTPResponse.Status
 func (r CreateSandboxResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
@@ -881,6 +1192,7 @@ func (r CreateSandboxResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
 func (r CreateSandboxResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -888,6 +1200,7 @@ func (r CreateSandboxResponse) StatusCode() int {
 	return 0
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateSandboxResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
@@ -898,17 +1211,21 @@ func (r CreateSandboxResponse) ContentType() string {
 type DeleteSandboxResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON404      *NotFound
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
 }
 
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r DeleteSandboxResponse) GetJSON404() *NotFound {
 	return r.JSON404
 }
 
+// GetBody returns the raw response body bytes
 func (r DeleteSandboxResponse) GetBody() []byte {
 	return r.Body
 }
 
+// Status returns HTTPResponse.Status
 func (r DeleteSandboxResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
@@ -916,6 +1233,7 @@ func (r DeleteSandboxResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
 func (r DeleteSandboxResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -923,6 +1241,7 @@ func (r DeleteSandboxResponse) StatusCode() int {
 	return 0
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r DeleteSandboxResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
@@ -933,22 +1252,43 @@ func (r DeleteSandboxResponse) ContentType() string {
 type GetSandboxResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *Sandbox
-	JSON404      *NotFound
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Sandbox
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
 }
 
+type GetSandboxMetricsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]SandboxMetricsPoint
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r GetSandboxResponse) GetJSON200() *Sandbox {
 	return r.JSON200
 }
 
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r GetSandboxResponse) GetJSON404() *NotFound {
 	return r.JSON404
 }
 
+// GetBody returns the raw response body bytes
 func (r GetSandboxResponse) GetBody() []byte {
 	return r.Body
 }
 
+// Status returns HTTPResponse.Status
 func (r GetSandboxResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
@@ -956,6 +1296,7 @@ func (r GetSandboxResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
 func (r GetSandboxResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -963,6 +1304,7 @@ func (r GetSandboxResponse) StatusCode() int {
 	return 0
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetSandboxResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
@@ -973,32 +1315,42 @@ func (r GetSandboxResponse) ContentType() string {
 type ConnectSandboxResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *Sandbox
-	JSON201      *Sandbox
-	JSON404      *NotFound
-	JSON409      *Conflict
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Sandbox
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Sandbox
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r ConnectSandboxResponse) GetJSON200() *Sandbox {
 	return r.JSON200
 }
 
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
 func (r ConnectSandboxResponse) GetJSON201() *Sandbox {
 	return r.JSON201
 }
 
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r ConnectSandboxResponse) GetJSON404() *NotFound {
 	return r.JSON404
 }
 
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r ConnectSandboxResponse) GetJSON409() *Conflict {
 	return r.JSON409
 }
 
+// GetBody returns the raw response body bytes
 func (r ConnectSandboxResponse) GetBody() []byte {
 	return r.Body
 }
 
+// Status returns HTTPResponse.Status
 func (r ConnectSandboxResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
@@ -1006,6 +1358,7 @@ func (r ConnectSandboxResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
 func (r ConnectSandboxResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -1013,6 +1366,7 @@ func (r ConnectSandboxResponse) StatusCode() int {
 	return 0
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ConnectSandboxResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
@@ -1023,22 +1377,28 @@ func (r ConnectSandboxResponse) ContentType() string {
 type PauseSandboxResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON404      *NotFound
-	JSON409      *Conflict
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
 }
 
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r PauseSandboxResponse) GetJSON404() *NotFound {
 	return r.JSON404
 }
 
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r PauseSandboxResponse) GetJSON409() *Conflict {
 	return r.JSON409
 }
 
+// GetBody returns the raw response body bytes
 func (r PauseSandboxResponse) GetBody() []byte {
 	return r.Body
 }
 
+// Status returns HTTPResponse.Status
 func (r PauseSandboxResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
@@ -1046,6 +1406,7 @@ func (r PauseSandboxResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
 func (r PauseSandboxResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -1053,6 +1414,7 @@ func (r PauseSandboxResponse) StatusCode() int {
 	return 0
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PauseSandboxResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
@@ -1063,22 +1425,28 @@ func (r PauseSandboxResponse) ContentType() string {
 type RefreshSandboxResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON400      *BadRequest
-	JSON404      *NotFound
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
 }
 
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
 func (r RefreshSandboxResponse) GetJSON400() *BadRequest {
 	return r.JSON400
 }
 
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r RefreshSandboxResponse) GetJSON404() *NotFound {
 	return r.JSON404
 }
 
+// GetBody returns the raw response body bytes
 func (r RefreshSandboxResponse) GetBody() []byte {
 	return r.Body
 }
 
+// Status returns HTTPResponse.Status
 func (r RefreshSandboxResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
@@ -1086,6 +1454,7 @@ func (r RefreshSandboxResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
 func (r RefreshSandboxResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -1093,6 +1462,7 @@ func (r RefreshSandboxResponse) StatusCode() int {
 	return 0
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RefreshSandboxResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
@@ -1103,27 +1473,35 @@ func (r RefreshSandboxResponse) ContentType() string {
 type ResumeSandboxResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON201      *Sandbox
-	JSON404      *NotFound
-	JSON409      *Conflict
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Sandbox
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
 }
 
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
 func (r ResumeSandboxResponse) GetJSON201() *Sandbox {
 	return r.JSON201
 }
 
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r ResumeSandboxResponse) GetJSON404() *NotFound {
 	return r.JSON404
 }
 
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r ResumeSandboxResponse) GetJSON409() *Conflict {
 	return r.JSON409
 }
 
+// GetBody returns the raw response body bytes
 func (r ResumeSandboxResponse) GetBody() []byte {
 	return r.Body
 }
 
+// Status returns HTTPResponse.Status
 func (r ResumeSandboxResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
@@ -1131,6 +1509,7 @@ func (r ResumeSandboxResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
 func (r ResumeSandboxResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -1138,6 +1517,7 @@ func (r ResumeSandboxResponse) StatusCode() int {
 	return 0
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ResumeSandboxResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
@@ -1148,22 +1528,28 @@ func (r ResumeSandboxResponse) ContentType() string {
 type SetSandboxTimeoutResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON400      *BadRequest
-	JSON404      *NotFound
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
 }
 
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
 func (r SetSandboxTimeoutResponse) GetJSON400() *BadRequest {
 	return r.JSON400
 }
 
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r SetSandboxTimeoutResponse) GetJSON404() *NotFound {
 	return r.JSON404
 }
 
+// GetBody returns the raw response body bytes
 func (r SetSandboxTimeoutResponse) GetBody() []byte {
 	return r.Body
 }
 
+// Status returns HTTPResponse.Status
 func (r SetSandboxTimeoutResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
@@ -1171,6 +1557,7 @@ func (r SetSandboxTimeoutResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
 func (r SetSandboxTimeoutResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -1178,6 +1565,7 @@ func (r SetSandboxTimeoutResponse) StatusCode() int {
 	return 0
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SetSandboxTimeoutResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
@@ -1188,27 +1576,35 @@ func (r SetSandboxTimeoutResponse) ContentType() string {
 type ListTemplatesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *[]Template
-	JSON401      *Unauthorized
-	JSON403      *Forbidden
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]Template
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r ListTemplatesResponse) GetJSON200() *[]Template {
 	return r.JSON200
 }
 
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
 func (r ListTemplatesResponse) GetJSON401() *Unauthorized {
 	return r.JSON401
 }
 
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
 func (r ListTemplatesResponse) GetJSON403() *Forbidden {
 	return r.JSON403
 }
 
+// GetBody returns the raw response body bytes
 func (r ListTemplatesResponse) GetBody() []byte {
 	return r.Body
 }
 
+// Status returns HTTPResponse.Status
 func (r ListTemplatesResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
@@ -1216,6 +1612,7 @@ func (r ListTemplatesResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
 func (r ListTemplatesResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -1223,6 +1620,7 @@ func (r ListTemplatesResponse) StatusCode() int {
 	return 0
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListTemplatesResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
@@ -1230,6 +1628,9 @@ func (r ListTemplatesResponse) ContentType() string {
 	return ""
 }
 
+// ListSandboxesWithResponse performs a GET /sandboxes (the `ListSandboxes` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) ListSandboxesWithResponse(ctx context.Context, params *ListSandboxesParams, reqEditors ...RequestEditorFn) (*ListSandboxesResponse, error) {
 	rsp, err := c.ListSandboxes(ctx, params, reqEditors...)
 	if err != nil {
@@ -1238,6 +1639,10 @@ func (c *ClientWithResponses) ListSandboxesWithResponse(ctx context.Context, par
 	return ParseListSandboxesResponse(rsp)
 }
 
+// CreateSandboxWithBodyWithResponse performs a POST /sandboxes (the `CreateSandbox` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) CreateSandboxWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSandboxResponse, error) {
 	rsp, err := c.CreateSandboxWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -1246,6 +1651,8 @@ func (c *ClientWithResponses) CreateSandboxWithBodyWithResponse(ctx context.Cont
 	return ParseCreateSandboxResponse(rsp)
 }
 
+// CreateSandboxWithResponse performs a POST /sandboxes (the `CreateSandbox` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) CreateSandboxWithResponse(ctx context.Context, body CreateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSandboxResponse, error) {
 	rsp, err := c.CreateSandbox(ctx, body, reqEditors...)
 	if err != nil {
@@ -1254,6 +1661,9 @@ func (c *ClientWithResponses) CreateSandboxWithResponse(ctx context.Context, bod
 	return ParseCreateSandboxResponse(rsp)
 }
 
+// DeleteSandboxWithResponse performs a DELETE /sandboxes/{sandboxID} (the `DeleteSandbox` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) DeleteSandboxWithResponse(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*DeleteSandboxResponse, error) {
 	rsp, err := c.DeleteSandbox(ctx, sandboxID, reqEditors...)
 	if err != nil {
@@ -1262,6 +1672,9 @@ func (c *ClientWithResponses) DeleteSandboxWithResponse(ctx context.Context, san
 	return ParseDeleteSandboxResponse(rsp)
 }
 
+// GetSandboxWithResponse performs a GET /sandboxes/{sandboxID} (the `GetSandbox` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) GetSandboxWithResponse(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*GetSandboxResponse, error) {
 	rsp, err := c.GetSandbox(ctx, sandboxID, reqEditors...)
 	if err != nil {
@@ -1270,6 +1683,21 @@ func (c *ClientWithResponses) GetSandboxWithResponse(ctx context.Context, sandbo
 	return ParseGetSandboxResponse(rsp)
 }
 
+// GetSandboxMetricsWithResponse performs a GET /sandboxes/{sandboxID}/metrics (the `GetSandboxMetrics` operationId) request,
+//
+//	and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) GetSandboxMetricsWithResponse(ctx context.Context, sandboxID SandboxID, params *GetSandboxMetricsParams, reqEditors ...RequestEditorFn) (*GetSandboxMetricsResponse, error) {
+	rsp, err := c.GetSandboxMetrics(ctx, sandboxID, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSandboxMetricsResponse(rsp)
+}
+
+// ConnectSandboxWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/connect (the `ConnectSandbox` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) ConnectSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConnectSandboxResponse, error) {
 	rsp, err := c.ConnectSandboxWithBody(ctx, sandboxID, contentType, body, reqEditors...)
 	if err != nil {
@@ -1278,6 +1706,8 @@ func (c *ClientWithResponses) ConnectSandboxWithBodyWithResponse(ctx context.Con
 	return ParseConnectSandboxResponse(rsp)
 }
 
+// ConnectSandboxWithResponse performs a POST /sandboxes/{sandboxID}/connect (the `ConnectSandbox` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) ConnectSandboxWithResponse(ctx context.Context, sandboxID SandboxID, body ConnectSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*ConnectSandboxResponse, error) {
 	rsp, err := c.ConnectSandbox(ctx, sandboxID, body, reqEditors...)
 	if err != nil {
@@ -1286,6 +1716,9 @@ func (c *ClientWithResponses) ConnectSandboxWithResponse(ctx context.Context, sa
 	return ParseConnectSandboxResponse(rsp)
 }
 
+// PauseSandboxWithResponse performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) PauseSandboxWithResponse(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error) {
 	rsp, err := c.PauseSandbox(ctx, sandboxID, reqEditors...)
 	if err != nil {
@@ -1294,6 +1727,22 @@ func (c *ClientWithResponses) PauseSandboxWithResponse(ctx context.Context, sand
 	return ParsePauseSandboxResponse(rsp)
 }
 
+// PauseSandboxWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/pause (the `PauseSandbox` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) PauseSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error) {
+	rsp, err := c.PauseSandboxWithBody(ctx, sandboxID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseSandboxResponse(rsp)
+}
+
+// RefreshSandboxWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/refreshes (the `RefreshSandbox` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) RefreshSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RefreshSandboxResponse, error) {
 	rsp, err := c.RefreshSandboxWithBody(ctx, sandboxID, contentType, body, reqEditors...)
 	if err != nil {
@@ -1302,6 +1751,8 @@ func (c *ClientWithResponses) RefreshSandboxWithBodyWithResponse(ctx context.Con
 	return ParseRefreshSandboxResponse(rsp)
 }
 
+// RefreshSandboxWithResponse performs a POST /sandboxes/{sandboxID}/refreshes (the `RefreshSandbox` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) RefreshSandboxWithResponse(ctx context.Context, sandboxID SandboxID, body RefreshSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*RefreshSandboxResponse, error) {
 	rsp, err := c.RefreshSandbox(ctx, sandboxID, body, reqEditors...)
 	if err != nil {
@@ -1310,6 +1761,10 @@ func (c *ClientWithResponses) RefreshSandboxWithResponse(ctx context.Context, sa
 	return ParseRefreshSandboxResponse(rsp)
 }
 
+// ResumeSandboxWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/resume (the `ResumeSandbox` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) ResumeSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResumeSandboxResponse, error) {
 	rsp, err := c.ResumeSandboxWithBody(ctx, sandboxID, contentType, body, reqEditors...)
 	if err != nil {
@@ -1318,6 +1773,8 @@ func (c *ClientWithResponses) ResumeSandboxWithBodyWithResponse(ctx context.Cont
 	return ParseResumeSandboxResponse(rsp)
 }
 
+// ResumeSandboxWithResponse performs a POST /sandboxes/{sandboxID}/resume (the `ResumeSandbox` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) ResumeSandboxWithResponse(ctx context.Context, sandboxID SandboxID, body ResumeSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*ResumeSandboxResponse, error) {
 	rsp, err := c.ResumeSandbox(ctx, sandboxID, body, reqEditors...)
 	if err != nil {
@@ -1326,6 +1783,10 @@ func (c *ClientWithResponses) ResumeSandboxWithResponse(ctx context.Context, san
 	return ParseResumeSandboxResponse(rsp)
 }
 
+// SetSandboxTimeoutWithBodyWithResponse performs a POST /sandboxes/{sandboxID}/timeout (the `SetSandboxTimeout` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) SetSandboxTimeoutWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetSandboxTimeoutResponse, error) {
 	rsp, err := c.SetSandboxTimeoutWithBody(ctx, sandboxID, contentType, body, reqEditors...)
 	if err != nil {
@@ -1334,6 +1795,8 @@ func (c *ClientWithResponses) SetSandboxTimeoutWithBodyWithResponse(ctx context.
 	return ParseSetSandboxTimeoutResponse(rsp)
 }
 
+// SetSandboxTimeoutWithResponse performs a POST /sandboxes/{sandboxID}/timeout (the `SetSandboxTimeout` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) SetSandboxTimeoutWithResponse(ctx context.Context, sandboxID SandboxID, body SetSandboxTimeoutJSONRequestBody, reqEditors ...RequestEditorFn) (*SetSandboxTimeoutResponse, error) {
 	rsp, err := c.SetSandboxTimeout(ctx, sandboxID, body, reqEditors...)
 	if err != nil {
@@ -1342,6 +1805,9 @@ func (c *ClientWithResponses) SetSandboxTimeoutWithResponse(ctx context.Context,
 	return ParseSetSandboxTimeoutResponse(rsp)
 }
 
+// ListTemplatesWithResponse performs a GET /templates (the `ListTemplates` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) ListTemplatesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListTemplatesResponse, error) {
 	rsp, err := c.ListTemplates(ctx, reqEditors...)
 	if err != nil {
@@ -1350,11 +1816,13 @@ func (c *ClientWithResponses) ListTemplatesWithResponse(ctx context.Context, req
 	return ParseListTemplatesResponse(rsp)
 }
 
+// readResponseBody drains and closes the response body, returning its bytes.
 func readResponseBody(rsp *http.Response) ([]byte, error) {
 	defer func() { _ = rsp.Body.Close() }()
 	return io.ReadAll(rsp.Body)
 }
 
+// decodeJSON unmarshals a JSON response body into a newly allocated T.
 func decodeJSON[T any](bodyBytes []byte) (*T, error) {
 	var dest T
 	if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -1363,6 +1831,7 @@ func decodeJSON[T any](bodyBytes []byte) (*T, error) {
 	return &dest, nil
 }
 
+// ParseListSandboxesResponse parses an HTTP response from a ListSandboxesWithResponse call
 func ParseListSandboxesResponse(rsp *http.Response) (*ListSandboxesResponse, error) {
 	bodyBytes, err := readResponseBody(rsp)
 
@@ -1412,6 +1881,7 @@ func ParseListSandboxesResponse(rsp *http.Response) (*ListSandboxesResponse, err
 	return response, nil
 }
 
+// ParseCreateSandboxResponse parses an HTTP response from a CreateSandboxWithResponse call
 func ParseCreateSandboxResponse(rsp *http.Response) (*CreateSandboxResponse, error) {
 	bodyBytes, err := readResponseBody(rsp)
 
@@ -1462,6 +1932,7 @@ func ParseCreateSandboxResponse(rsp *http.Response) (*CreateSandboxResponse, err
 	return response, nil
 }
 
+// ParseDeleteSandboxResponse parses an HTTP response from a DeleteSandboxWithResponse call
 func ParseDeleteSandboxResponse(rsp *http.Response) (*DeleteSandboxResponse, error) {
 	bodyBytes, err := readResponseBody(rsp)
 
@@ -1485,6 +1956,7 @@ func ParseDeleteSandboxResponse(rsp *http.Response) (*DeleteSandboxResponse, err
 	return response, nil
 }
 
+// ParseGetSandboxResponse parses an HTTP response from a GetSandboxWithResponse call
 func ParseGetSandboxResponse(rsp *http.Response) (*GetSandboxResponse, error) {
 	bodyBytes, err := readResponseBody(rsp)
 
@@ -1511,6 +1983,52 @@ func ParseGetSandboxResponse(rsp *http.Response) (*GetSandboxResponse, error) {
 	return response, nil
 }
 
+// ParseGetSandboxMetricsResponse parses an HTTP response from a GetSandboxMetricsWithResponse call
+func ParseGetSandboxMetricsResponse(rsp *http.Response) (*GetSandboxMetricsResponse, error) {
+	bodyBytes, err := readResponseBody(rsp)
+
+	response := &GetSandboxMetricsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		response.JSON200, err = decodeJSON[[]SandboxMetricsPoint](bodyBytes)
+		if err != nil {
+			return nil, err
+		}
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		response.JSON400, err = decodeJSON[Error](bodyBytes)
+		if err != nil {
+			return nil, err
+		}
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		response.JSON401, err = decodeJSON[Error](bodyBytes)
+		if err != nil {
+			return nil, err
+		}
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		response.JSON404, err = decodeJSON[NotFound](bodyBytes)
+		if err != nil {
+			return nil, err
+		}
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		response.JSON503, err = decodeJSON[Error](bodyBytes)
+		if err != nil {
+			return nil, err
+		}
+
+	}
+
+	return response, nil
+}
+
+// ParseConnectSandboxResponse parses an HTTP response from a ConnectSandboxWithResponse call
 func ParseConnectSandboxResponse(rsp *http.Response) (*ConnectSandboxResponse, error) {
 	bodyBytes, err := readResponseBody(rsp)
 
@@ -1549,6 +2067,7 @@ func ParseConnectSandboxResponse(rsp *http.Response) (*ConnectSandboxResponse, e
 	return response, nil
 }
 
+// ParsePauseSandboxResponse parses an HTTP response from a PauseSandboxWithResponse call
 func ParsePauseSandboxResponse(rsp *http.Response) (*PauseSandboxResponse, error) {
 	bodyBytes, err := readResponseBody(rsp)
 
@@ -1578,6 +2097,7 @@ func ParsePauseSandboxResponse(rsp *http.Response) (*PauseSandboxResponse, error
 	return response, nil
 }
 
+// ParseRefreshSandboxResponse parses an HTTP response from a RefreshSandboxWithResponse call
 func ParseRefreshSandboxResponse(rsp *http.Response) (*RefreshSandboxResponse, error) {
 	bodyBytes, err := readResponseBody(rsp)
 
@@ -1607,6 +2127,7 @@ func ParseRefreshSandboxResponse(rsp *http.Response) (*RefreshSandboxResponse, e
 	return response, nil
 }
 
+// ParseResumeSandboxResponse parses an HTTP response from a ResumeSandboxWithResponse call
 func ParseResumeSandboxResponse(rsp *http.Response) (*ResumeSandboxResponse, error) {
 	bodyBytes, err := readResponseBody(rsp)
 
@@ -1639,6 +2160,7 @@ func ParseResumeSandboxResponse(rsp *http.Response) (*ResumeSandboxResponse, err
 	return response, nil
 }
 
+// ParseSetSandboxTimeoutResponse parses an HTTP response from a SetSandboxTimeoutWithResponse call
 func ParseSetSandboxTimeoutResponse(rsp *http.Response) (*SetSandboxTimeoutResponse, error) {
 	bodyBytes, err := readResponseBody(rsp)
 
@@ -1668,6 +2190,7 @@ func ParseSetSandboxTimeoutResponse(rsp *http.Response) (*SetSandboxTimeoutRespo
 	return response, nil
 }
 
+// ParseListTemplatesResponse parses an HTTP response from a ListTemplatesWithResponse call
 func ParseListTemplatesResponse(rsp *http.Response) (*ListTemplatesResponse, error) {
 	bodyBytes, err := readResponseBody(rsp)
 
