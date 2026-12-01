@@ -9,9 +9,11 @@ import (
 	"github.com/huaweicloud/devspace-devbox/cli/api/rest/manager"
 )
 
-// TestMetricsLineFormat pins the e2b-aligned single-line rendering.
+// TestMetricsLineFormat pins the e2b-aligned single-line rendering. The point
+// timestamp is built in the local zone so the expected clock time is machine
+// independent (display shows local time).
 func TestMetricsLineFormat(t *testing.T) {
-	ts := time.Date(2026, 12, 1, 12, 7, 40, 0, time.UTC)
+	ts := time.Date(2026, 12, 1, 12, 7, 40, 0, time.Local)
 	p := &manager.SandboxMetricsPoint{
 		Timestamp:     &ts,
 		CpuUsedPct:    0.2,
@@ -24,7 +26,7 @@ func TestMetricsLineFormat(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	printMetricLine(&buf, p)
-	want := "[2026-12-01 12:07:40Z]  CPU:   0.2% /  2 Cores | Memory:    58 / 473   MiB | Disk:  1590 / 22064 MiB\n"
+	want := "[2026-12-01 12:07:40]  CPU:   0.2% /  2 Cores | Memory:    58 / 473   MiB | Disk:  1590 / 22064 MiB\n"
 	if buf.String() != want {
 		t.Fatalf("line mismatch:\n got: %q\nwant: %q", buf.String(), want)
 	}
@@ -34,7 +36,7 @@ func TestMetricsLineFormat(t *testing.T) {
 	p.CpuUsedPct = 0
 	buf.Reset()
 	printMetricLine(&buf, p)
-	if want2 := "[2026-12-01 12:07:40Z]  CPU:     0% /  1 Core | Memory:    58 / 473   MiB | Disk:  1590 / 22064 MiB\n"; buf.String() != want2 {
+	if want2 := "[2026-12-01 12:07:40]  CPU:     0% /  1 Core | Memory:    58 / 473   MiB | Disk:  1590 / 22064 MiB\n"; buf.String() != want2 {
 		t.Fatalf("single-core mismatch:\n got: %q\nwant: %q", buf.String(), want2)
 	}
 }

@@ -321,10 +321,10 @@ func metricsToMB(v int64) float64 {
 	return float64(v) / 1024 / 1024
 }
 
-// metricsTimestamp renders "[2026-12-01 12:07:40Z]" like e2b's asTimestamp:
-// ISO without millis and with the T replaced by a space.
+// metricsTimestamp renders "[2026-12-01 20:07:40]" in the local timezone
+// (e2b shows UTC; we show local for readability).
 func metricsTimestamp(t time.Time) string {
-	return "[" + t.UTC().Format("2006-01-02 15:04:05Z") + "]"
+	return "[" + t.Local().Format("2006-01-02 15:04:05") + "]"
 }
 
 // printMetricLine renders one metrics sample as e2b's single-line pretty
