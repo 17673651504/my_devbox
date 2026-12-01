@@ -277,6 +277,7 @@ class Sandbox:
         # from Sandbox.connect() attach to a caller-owned sandbox and must
         # not kill it on context-manager exit.
         self._owns_sandbox = owns_sandbox
+        self._killed = False
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: SyncTransport | None = None
@@ -457,16 +458,21 @@ class Sandbox:
         return self
 
     def kill(self) -> bool:
-        """Delete the sandbox, returning whether it still existed."""
+        """Delete the sandbox, returning whether it still existed. A repeated
+        kill on this handle returns False without another request."""
+        if self._killed:
+            return False
         try:
             self._control.request("DELETE", f"/sandboxes/{_id(self.sandbox_id)}")
         except (NotFoundError, ConflictError) as error:
             if isinstance(error, ConflictError) and error.code != "already_killed":
                 raise
+            self._killed = True
             self._info = replace(self._info, state=SandboxState.STOPPED)
             return False
         finally:
             self._close_gateway()
+        self._killed = True
         self._info = replace(self._info, state=SandboxState.STOPPED)
         return True
 
@@ -579,6 +585,7 @@ class AsyncSandbox:
         # handles from AsyncSandbox.connect() attach to a caller-owned
         # sandbox and must not kill it on context-manager exit.
         self._owns_sandbox = owns_sandbox
+        self._killed = False
         self._request_timeout = request_timeout
         self._gateway_url_override = gateway_url
         self._gateway: AsyncTransport | None = None
@@ -755,16 +762,21 @@ class AsyncSandbox:
         return self
 
     async def kill(self) -> bool:
-        """Delete the sandbox, returning whether it still existed."""
+        """Delete the sandbox, returning whether it still existed. A repeated
+        kill on this handle returns False without another request."""
+        if self._killed:
+            return False
         try:
             await self._control.request("DELETE", f"/sandboxes/{_id(self.sandbox_id)}")
         except (NotFoundError, ConflictError) as error:
             if isinstance(error, ConflictError) and error.code != "already_killed":
                 raise
+            self._killed = True
             self._info = replace(self._info, state=SandboxState.STOPPED)
             return False
         finally:
             await self._close_gateway()
+        self._killed = True
         self._info = replace(self._info, state=SandboxState.STOPPED)
         return True
 

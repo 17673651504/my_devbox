@@ -14,6 +14,8 @@ export interface PtyStartOptions {
   envs?: Record<string, string>;
   cwd?: string;
   user?: string;
+  /** Cooperative cancellation of the PTY event stream. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -46,17 +48,20 @@ export class Pty {
     }
     return this.#commands.start(
       { process },
-      { timeoutMs: null, user: options.user, pty: size, inputStream: 'pty' },
+      { timeoutMs: null, user: options.user, pty: size, inputStream: 'pty', signal: options.signal },
     );
   }
 
   /** Re-attaches to the PTY of an existing process by PID. */
-  async connect(pid: number, options: { timeoutMs?: number | null } = {}): Promise<CommandHandle> {
+  async connect(
+    pid: number,
+    options: { timeoutMs?: number | null; signal?: AbortSignal } = {},
+  ): Promise<CommandHandle> {
     const timeoutMs = options.timeoutMs ?? null;
     return CommandHandle.fromProcess(
       pid,
       this.#commands,
-      await this.#commands.connectEvents(pid, timeoutMs),
+      await this.#commands.connectEvents(pid, timeoutMs, options.signal),
       'pty',
       timeoutMs,
     );

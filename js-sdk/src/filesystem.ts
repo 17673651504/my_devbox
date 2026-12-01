@@ -2,7 +2,12 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, rename, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { randomUUID } from 'node:crypto';
 import { NotFoundError, ProtocolError } from './errors.js';
 import type { Transport } from './internal/transport.js';
 import { objectValue, type WireObject } from './internal/wire.js';
@@ -14,6 +19,14 @@ type TransportProvider = () => Promise<Transport>;
 /** Options for {@link Filesystem.write}. */
 export interface WriteFileOptions {
   encoding?: BufferEncoding;
+  /** Cooperative cancellation of the upload request. */
+  signal?: AbortSignal;
+}
+
+/** Options for {@link Filesystem.readBytes} / {@link Filesystem.read}. */
+export interface ReadFileOptions {
+  /** Cooperative cancellation of the download request. */
+  signal?: AbortSignal;
 }
 
 /** Options for {@link Filesystem.list}. */
@@ -34,10 +47,26 @@ export class Filesystem {
   }
 
   /** Reads a file as raw bytes. */
-  async readBytes(path: string): Promise<Uint8Array> {
+  async readBytes(path: string, options: ReadFileOptions = {}): Promise<Uint8Array> {
     return (await this.#transport()).requestBytes('GET', '/files', {
       params: { path: sandboxPath(path) },
+      signal: options.signal,
     });
+  }
+
+  /**
+   * Reads a file as a stream of raw bytes without buffering it in memory.
+   * The caller must consume (or cancel) the returned stream.
+   */
+  async readStream(path: string, options: ReadFileOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const response = await (await this.#transport()).requestRaw('GET', '/files', {
+      params: { path: sandboxPath(path) },
+      signal: options.signal,
+    });
+    if (!response.body) {
+      throw new ProtocolError('EnvD returned an empty file body');
+    }
+    return response.body as unknown as ReadableStream<Uint8Array>;
   }
 
   /** Reads a file and decodes it with the given encoding (default utf8). */
@@ -56,6 +85,26 @@ export class Filesystem {
       body,
       params: { path: sandboxPath(path) },
       headers: { 'Content-Type': 'application/octet-stream' },
+      signal: options.signal,
+    });
+    return parseFileInfo(firstItem(payload));
+  }
+
+  /**
+   * Writes a file by streaming chunks to the sandbox without buffering the
+   * whole content in memory. The source is consumed to completion.
+   */
+  async writeStream(
+    path: string,
+    source: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+    options: WriteFileOptions = {},
+  ): Promise<FileInfo> {
+    const body = Symbol.asyncIterator in source ? toWebStream(source) : source;
+    const payload = await (await this.#transport()).request('POST', '/files', {
+      body: body as ReadableStream<Uint8Array>,
+      params: { path: sandboxPath(path) },
+      headers: { 'Content-Type': 'application/octet-stream' },
+      signal: options.signal,
     });
     return parseFileInfo(firstItem(payload));
   }
@@ -133,14 +182,30 @@ export class Filesystem {
     });
   }
 
-  /** Uploads a local file into the sandbox. */
+  /** Uploads a local file into the sandbox without buffering it in memory. */
   async upload(localPath: string, remotePath: string): Promise<FileInfo> {
-    return this.write(remotePath, await readFile(localPath));
+    return this.writeStream(remotePath, Readable.toWeb(createReadStream(localPath)) as ReadableStream<Uint8Array>);
   }
 
-  /** Downloads a sandbox file to a local path; returns the local path. */
+  /**
+   * Downloads a sandbox file to a local path via a chunked stream and an
+   * atomic rename: an interrupted transfer leaves the previous file intact
+   * and cleans up the temporary one. Returns the local path.
+   */
   async download(remotePath: string, localPath: string): Promise<string> {
-    await writeFile(localPath, await this.readBytes(remotePath));
+    const target = path.resolve(localPath);
+    const temp = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
+    try {
+      await mkdir(path.dirname(target), { recursive: true });
+      await pipeline(
+        Readable.fromWeb(await this.readStream(remotePath) as unknown as import('node:stream/web').ReadableStream),
+        createWriteStream(temp),
+      );
+      await rename(temp, target);
+    } catch (error) {
+      await rm(temp, { force: true });
+      throw error;
+    }
     return localPath;
   }
 
@@ -177,6 +242,11 @@ function sandboxPath(value: string): string {
     throw new TypeError('sandbox paths must be absolute');
   }
   return value;
+}
+
+/** Adapts an async byte iterable to a web ReadableStream for fetch bodies. */
+function toWebStream(source: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+  return Readable.toWeb(Readable.from(source)) as ReadableStream<Uint8Array>;
 }
 
 function items(value: unknown, key: string): WireObject[] {

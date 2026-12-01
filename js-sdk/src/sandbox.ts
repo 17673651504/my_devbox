@@ -65,7 +65,8 @@ export interface ListSandboxesOptions {
   order?: 'asc' | 'desc';
 }
 
-interface SandboxContext {
+/** @internal Exported for tests. */
+export interface SandboxContext {
   requestTimeoutMs: number;
   gatewayUrl?: string;
   dispatcher?: Dispatcher;

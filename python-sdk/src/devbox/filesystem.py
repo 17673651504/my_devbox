@@ -7,9 +7,19 @@ absolute.
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping, Sequence
+import os
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Generator,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from pathlib import Path
 from typing import Any, cast
+from uuid import uuid4
 
 from ._transport import AsyncTransport, SyncTransport
 from .errors import NotFoundError, ProtocolError
@@ -19,6 +29,7 @@ SyncTransportProvider = Callable[[], SyncTransport]
 AsyncTransportProvider = Callable[[], Awaitable[AsyncTransport]]
 
 _FILESYSTEM = "/filesystem.Filesystem"
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 
 class Filesystem:
@@ -97,13 +108,40 @@ class Filesystem:
         self._transport().connect_unary(f"{_FILESYSTEM}/Remove", {"path": _path(path)})
 
     def upload(self, local_path: str | Path, remote_path: str) -> FileInfo:
-        """Upload one local file to the sandbox."""
-        return self.write(remote_path, Path(local_path).read_bytes())
+        """Upload one local file to the sandbox, streaming in chunks without
+        buffering the whole content in memory."""
+        source = Path(local_path)
+
+        def chunks() -> Iterator[bytes]:
+            with source.open("rb") as handle:
+                while chunk := handle.read(_UPLOAD_CHUNK_BYTES):
+                    yield chunk
+
+        payload = self._transport().request_content_iter(
+            "POST",
+            "/files",
+            chunks(),
+            params={"path": _path(remote_path)},
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        return FileInfo.from_wire(_first_item(payload))
 
     def download(self, remote_path: str, local_path: str | Path) -> Path:
-        """Download one sandbox file to the local machine."""
+        """Download one sandbox file to the local machine via a chunked
+        stream and an atomic rename: an interrupted transfer leaves the
+        previous file intact and cleans up the temporary one."""
         destination = Path(local_path)
-        destination.write_bytes(self.read_bytes(remote_path))
+        temp = destination.with_name(f".{destination.name}.{uuid4().hex[:8]}.tmp")
+        try:
+            with temp.open("wb") as handle:
+                for chunk in self._transport().iter_content(
+                    "GET", "/files", params={"path": _path(remote_path)}
+                ):
+                    handle.write(chunk)
+            os.replace(temp, destination)
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
         return destination
 
     def watch(
@@ -215,13 +253,40 @@ class AsyncFilesystem:
         await transport.connect_unary(f"{_FILESYSTEM}/Remove", {"path": _path(path)})
 
     async def upload(self, local_path: str | Path, remote_path: str) -> FileInfo:
-        """Upload one local file to the sandbox."""
-        return await self.write(remote_path, Path(local_path).read_bytes())
+        """Upload one local file to the sandbox, streaming in chunks without
+        buffering the whole content in memory."""
+        source = Path(local_path)
+
+        async def chunks() -> AsyncGenerator[bytes, None]:
+            with source.open("rb") as handle:
+                while chunk := handle.read(_UPLOAD_CHUNK_BYTES):
+                    yield chunk
+
+        payload = await (await self._transport()).request_content_iter(
+            "POST",
+            "/files",
+            chunks(),
+            params={"path": _path(remote_path)},
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        return FileInfo.from_wire(_first_item(payload))
 
     async def download(self, remote_path: str, local_path: str | Path) -> Path:
-        """Download one sandbox file to the local machine."""
+        """Download one sandbox file to the local machine via a chunked
+        stream and an atomic rename: an interrupted transfer leaves the
+        previous file intact and cleans up the temporary one."""
         destination = Path(local_path)
-        destination.write_bytes(await self.read_bytes(remote_path))
+        temp = destination.with_name(f".{destination.name}.{uuid4().hex[:8]}.tmp")
+        try:
+            with temp.open("wb") as handle:
+                async for chunk in (await self._transport()).aiter_content(
+                    "GET", "/files", params={"path": _path(remote_path)}
+                ):
+                    handle.write(chunk)
+            os.replace(temp, destination)
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
         return destination
 
     async def watch(
