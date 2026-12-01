@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from devbox._transport import _ConnectDecoder
+from devbox.errors import ProtocolError
 from devbox.models import SandboxConnection, SandboxInfo, SandboxState
 from devbox.sandbox import AsyncSandbox, Sandbox
 
@@ -22,15 +23,15 @@ def _frame(payload: dict, trailer: bool = False) -> bytes:
 
 
 def _stream_body() -> bytes:
-    return _frame({"event": {"start": {"pid": 7}}}) + _frame(
-        {"event": {"end": {"exitCode": 0}}}
-    ) + _frame({}, trailer=True)
+    return (
+        _frame({"event": {"start": {"pid": 7}}})
+        + _frame({"event": {"end": {"exitCode": 0}}})
+        + _frame({}, trailer=True)
+    )
 
 
 def _info(sandbox_id: str = "sbx-1") -> SandboxInfo:
-    return SandboxInfo(
-        sandbox_id=sandbox_id, template_id="default", state=SandboxState.RUNNING
-    )
+    return SandboxInfo(sandbox_id=sandbox_id, template_id="default", state=SandboxState.RUNNING)
 
 
 def _connection(sandbox_id: str = "sbx-1", *, expired: bool = False) -> SandboxConnection:
@@ -63,7 +64,7 @@ class TestDecoderChunking:
     def test_truncated_stream_is_rejected(self) -> None:
         decoder = _ConnectDecoder()
         decoder.feed(_stream_body()[:-1])
-        with pytest.raises(Exception):
+        with pytest.raises(ProtocolError):
             decoder.finish()
 
 
@@ -138,7 +139,8 @@ class TestKillTerminal:
         assert sandbox.kill() is False
         assert _connect_call_count(control) == 0
         deletes = [
-            call for call in control.request.call_args_list
+            call
+            for call in control.request.call_args_list
             if call.args and call.args[0] == "DELETE"
         ]
         assert len(deletes) == 1
@@ -151,7 +153,8 @@ class TestKillTerminal:
         assert await sandbox.kill() is True
         assert await sandbox.kill() is False
         deletes = [
-            call for call in control.request.call_args_list
+            call
+            for call in control.request.call_args_list
             if call.args and call.args[0] == "DELETE"
         ]
         assert len(deletes) == 1

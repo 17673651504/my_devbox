@@ -5,13 +5,12 @@
  * single-flight credential refresh, and kill terminal semantics.
  */
 
-import { Buffer } from 'node:buffer';
+import type { Buffer } from 'node:buffer';
 import type { MockAgent } from 'undici';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Commands } from '../src/commands.js';
-import { ConnectDecoder } from '../src/internal/transport.js';
+import { ConnectDecoder, Transport } from '../src/internal/transport.js';
 import { Sandbox, type SandboxContext } from '../src/sandbox.js';
-import { Transport } from '../src/internal/transport.js';
 import { connectBody, mockAgent, sandboxResponse } from './helpers.js';
 
 const BASE = 'https://runtime.example.test';

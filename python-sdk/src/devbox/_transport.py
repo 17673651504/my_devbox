@@ -145,9 +145,7 @@ class SyncTransport:
     ) -> Generator[bytes, None, None]:
         """Stream the raw response body in chunks (single attempt, no retry:
         a consumed chunk stream cannot be replayed)."""
-        with self._client.stream(
-            method, path, params=params, headers=headers
-        ) as response:
+        with self._client.stream(method, path, params=params, headers=headers) as response:
             _reject_redirect(response)
             if response.is_error:
                 response.read()
@@ -376,9 +374,7 @@ class AsyncTransport:
         params: QueryParams | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> AsyncGenerator[bytes, None]:
-        async with self._client.stream(
-            method, path, params=params, headers=headers
-        ) as response:
+        async with self._client.stream(method, path, params=params, headers=headers) as response:
             _reject_redirect(response)
             if response.is_error:
                 await response.aread()

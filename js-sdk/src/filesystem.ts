@@ -2,12 +2,12 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
+import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { randomUUID } from 'node:crypto';
 import { NotFoundError, ProtocolError } from './errors.js';
 import type { Transport } from './internal/transport.js';
 import { objectValue, type WireObject } from './internal/wire.js';
@@ -58,7 +58,10 @@ export class Filesystem {
    * Reads a file as a stream of raw bytes without buffering it in memory.
    * The caller must consume (or cancel) the returned stream.
    */
-  async readStream(path: string, options: ReadFileOptions = {}): Promise<ReadableStream<Uint8Array>> {
+  async readStream(
+    path: string,
+    options: ReadFileOptions = {},
+  ): Promise<ReadableStream<Uint8Array>> {
     const response = await (await this.#transport()).requestRaw('GET', '/files', {
       params: { path: sandboxPath(path) },
       signal: options.signal,
@@ -184,7 +187,10 @@ export class Filesystem {
 
   /** Uploads a local file into the sandbox without buffering it in memory. */
   async upload(localPath: string, remotePath: string): Promise<FileInfo> {
-    return this.writeStream(remotePath, Readable.toWeb(createReadStream(localPath)) as ReadableStream<Uint8Array>);
+    return this.writeStream(
+      remotePath,
+      Readable.toWeb(createReadStream(localPath)) as ReadableStream<Uint8Array>,
+    );
   }
 
   /**
@@ -198,7 +204,11 @@ export class Filesystem {
     try {
       await mkdir(path.dirname(target), { recursive: true });
       await pipeline(
-        Readable.fromWeb(await this.readStream(remotePath) as unknown as import('node:stream/web').ReadableStream),
+        Readable.fromWeb(
+          (await this.readStream(
+            remotePath,
+          )) as unknown as import('node:stream/web').ReadableStream,
+        ),
         createWriteStream(temp),
       );
       await rename(temp, target);

@@ -48,7 +48,13 @@ export class Pty {
     }
     return this.#commands.start(
       { process },
-      { timeoutMs: null, user: options.user, pty: size, inputStream: 'pty', signal: options.signal },
+      {
+        timeoutMs: null,
+        user: options.user,
+        pty: size,
+        inputStream: 'pty',
+        signal: options.signal,
+      },
     );
   }
 

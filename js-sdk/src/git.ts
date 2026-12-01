@@ -72,10 +72,7 @@ export class Git {
   }
 
   /** Stages paths for commit (defaults to `.`). */
-  async add(
-    repository: string,
-    paths: string | readonly string[] = '.',
-  ): Promise<CommandResult> {
+  async add(repository: string, paths: string | readonly string[] = '.'): Promise<CommandResult> {
     const values = typeof paths === 'string' ? [paths] : paths;
     if (values.length === 0) {
       throw new TypeError('at least one git path is required');

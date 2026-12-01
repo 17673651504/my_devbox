@@ -512,9 +512,7 @@ class Sandbox:
                 "POST",
                 f"/sandboxes/{_id(self.sandbox_id)}/connect",
                 json_body={
-                    "resume": bool(
-                        self._info.lifecycle and self._info.lifecycle.auto_resume
-                    ),
+                    "resume": bool(self._info.lifecycle and self._info.lifecycle.auto_resume),
                 },
             )
             info, connection = _sandbox_payload(payload)
@@ -816,9 +814,7 @@ class AsyncSandbox:
                 "POST",
                 f"/sandboxes/{_id(self.sandbox_id)}/connect",
                 json_body={
-                    "resume": bool(
-                        self._info.lifecycle and self._info.lifecycle.auto_resume
-                    ),
+                    "resume": bool(self._info.lifecycle and self._info.lifecycle.auto_resume),
                 },
             )
             info, connection = _sandbox_payload(payload)

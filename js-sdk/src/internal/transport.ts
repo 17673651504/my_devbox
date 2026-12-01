@@ -296,11 +296,11 @@ export class Transport {
         this.#onResponse?.(response.headers);
         await validateResponse(response);
         return response;
-        } catch (error) {
-          if (replayable && isConnectionError(error) && attempt < RETRY_DELAYS_MS.length) {
-            await sleep(RETRY_DELAYS_MS[attempt] ?? 0);
-            continue;
-          }
+      } catch (error) {
+        if (replayable && isConnectionError(error) && attempt < RETRY_DELAYS_MS.length) {
+          await sleep(RETRY_DELAYS_MS[attempt] ?? 0);
+          continue;
+        }
         throw mapTransportError(error);
       }
     }
