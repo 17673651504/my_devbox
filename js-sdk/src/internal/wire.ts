@@ -23,22 +23,19 @@ export function objectItems(value: unknown): WireObject[] {
   return value.map((item) => objectValue(item));
 }
 
-const MISSING = Symbol('missing');
-
 export function pick(value: WireObject, ...keys: string[]): unknown {
-  // pickOr does the key lookup; a symbol sentinel keeps "field missing"
-  // distinguishable from a server field whose value is null/undefined.
-  const result = pickOr(value, MISSING, ...keys);
-  if (result === MISSING) {
-    throw new ProtocolError(`DevBox response field is missing: ${keys[0]}`);
+  for (const key of keys) {
+    // hasOwn, not `in`: `in` walks the prototype chain, so "constructor"
+    // would return inherited Object members instead of failing.
+    if (Object.hasOwn(value, key)) {
+      return value[key];
+    }
   }
-  return result;
+  throw new ProtocolError(`DevBox response field is missing: ${keys[0]}`);
 }
 
 export function pickOr(value: WireObject, fallback: unknown, ...keys: string[]): unknown {
   for (const key of keys) {
-    // hasOwn, not `in`: `in` walks the prototype chain, so "constructor"
-    // would return inherited Object members instead of failing.
     if (Object.hasOwn(value, key)) {
       return value[key];
     }

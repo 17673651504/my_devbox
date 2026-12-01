@@ -8,13 +8,13 @@ import { mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { NotFoundError, ProtocolError } from './errors.js';
-import type { TransportProvider } from './internal/transport.js';
+import type { Transport } from './internal/transport.js';
 import { objectValue, type WireObject } from './internal/wire.js';
 import { type FileInfo, type FileWatchEvent, parseFileInfo } from './models.js';
 
 const FILESYSTEM = '/filesystem.Filesystem';
+type TransportProvider = () => Promise<Transport>;
 
 export interface WriteFileOptions {
   encoding?: BufferEncoding;
@@ -77,7 +77,13 @@ export class Filesystem {
     options: WriteFileOptions = {},
   ): Promise<FileInfo> {
     const body = typeof data === 'string' ? Buffer.from(data, options.encoding ?? 'utf8') : data;
-    return this.#upload(path, body, options.signal);
+    const payload = await (await this.#transport()).request('POST', '/files', {
+      body,
+      params: { path: sandboxPath(path) },
+      headers: { 'Content-Type': 'application/octet-stream' },
+      signal: options.signal,
+    });
+    return parseFileInfo(firstItem(payload));
   }
 
   /**
@@ -90,19 +96,11 @@ export class Filesystem {
     options: WriteFileOptions = {},
   ): Promise<FileInfo> {
     const body = Symbol.asyncIterator in source ? toWebStream(source) : source;
-    return this.#upload(path, body as ReadableStream<Uint8Array>, options.signal);
-  }
-
-  async #upload(
-    path: string,
-    body: Uint8Array | ReadableStream<Uint8Array>,
-    signal?: AbortSignal,
-  ): Promise<FileInfo> {
     const payload = await (await this.#transport()).request('POST', '/files', {
-      body,
+      body: body as ReadableStream<Uint8Array>,
       params: { path: sandboxPath(path) },
       headers: { 'Content-Type': 'application/octet-stream' },
-      signal,
+      signal: options.signal,
     });
     return parseFileInfo(firstItem(payload));
   }
@@ -193,9 +191,12 @@ export class Filesystem {
     const temp = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
     try {
       await mkdir(path.dirname(target), { recursive: true });
-      const source = await this.readStream(remotePath);
       await pipeline(
-        Readable.fromWeb(source as unknown as NodeReadableStream),
+        Readable.fromWeb(
+          (await this.readStream(
+            remotePath,
+          )) as unknown as import('node:stream/web').ReadableStream,
+        ),
         createWriteStream(temp),
       );
       await rename(temp, target);

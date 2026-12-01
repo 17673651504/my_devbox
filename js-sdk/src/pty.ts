@@ -2,9 +2,11 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-import { CommandHandle, type Commands, ptySize, validatePid } from './commands.js';
-import type { TransportProvider } from './internal/transport.js';
+import { CommandHandle, type Commands, validatePid } from './commands.js';
+import type { Transport } from './internal/transport.js';
 import type { PtySize } from './models.js';
+
+type TransportProvider = () => Promise<Transport>;
 
 export interface PtyStartOptions {
   size?: PtySize;
@@ -71,9 +73,12 @@ export class Pty {
 
   async resize(pid: number, size: PtySize): Promise<void> {
     validatePid(pid);
+    if (size.rows < 1 || size.cols < 1) {
+      throw new RangeError('PTY rows and cols must be positive');
+    }
     await (await this.#transport()).connectUnary('/process.Process/Update', {
       process: { pid },
-      pty: { size: ptySize(size) },
+      pty: { size: { rows: size.rows, cols: size.cols } },
     });
   }
 }

@@ -205,24 +205,42 @@ export class Sandbox {
    * Shortcut that creates a sandbox with its own control transport; accepts
    * `apiKey` alongside {@link CreateSandboxOptions}.
    */
-  static create(
+  static async create(
     template = 'default',
     options: CreateSandboxOptions & DevBoxOptions = {},
   ): Promise<Sandbox> {
-    return withControlTransport(options, (sandboxes) => sandboxes.create(template, options));
+    const config = resolveConfig(options);
+    const transport = controlTransport(config);
+    try {
+      const sandbox = await new Sandboxes(transport, contextFrom(config, true)).create(
+        template,
+        options,
+      );
+      return sandbox;
+    } catch (error) {
+      await transport.close();
+      throw error;
+    }
   }
 
   /**
    * Shortcut that connects with its own control transport; accepts `apiKey`
    * alongside {@link ConnectSandboxOptions}.
    */
-  static connect(
+  static async connect(
     sandboxId: string,
     options: DevBoxOptions & ConnectSandboxOptions = {},
   ): Promise<Sandbox> {
-    return withControlTransport(options, (sandboxes) =>
-      sandboxes.connect(sandboxId, { timeout: options.timeout }),
-    );
+    const config = resolveConfig(options);
+    const transport = controlTransport(config);
+    try {
+      return await new Sandboxes(transport, contextFrom(config, true)).connect(sandboxId, {
+        timeout: options.timeout,
+      });
+    } catch (error) {
+      await transport.close();
+      throw error;
+    }
   }
 
   get sandboxId(): string {
@@ -325,7 +343,6 @@ export class Sandbox {
     if (this.#closed) {
       throw new ConflictError('sandbox handle has been closed');
     }
-    let removed = true;
     try {
       await this.#control.request('DELETE', `/sandboxes/${identifier(this.sandboxId)}`);
     } catch (error) {
@@ -335,7 +352,9 @@ export class Sandbox {
       ) {
         throw error;
       }
-      removed = false;
+      this.#killed = true;
+      this.#info = { ...this.#info, state: SandboxState.Stopped };
+      return false;
     } finally {
       // Best-effort local teardown: a close failure must not override the
       // kill() return or mask the DELETE outcome.
@@ -347,7 +366,7 @@ export class Sandbox {
     }
     this.#killed = true;
     this.#info = { ...this.#info, state: SandboxState.Stopped };
-    return removed;
+    return true;
   }
 
   /**
@@ -547,21 +566,6 @@ function controlTransport(config: ConnectionConfig): Transport {
     timeoutMs: config.controlTimeoutMs,
     dispatcher: config.dispatcher,
   });
-}
-
-/** Owns a control transport for a static shortcut, closing it when `action` fails. */
-async function withControlTransport<T>(
-  options: DevBoxOptions,
-  action: (sandboxes: Sandboxes) => Promise<T>,
-): Promise<T> {
-  const config = resolveConfig(options);
-  const transport = controlTransport(config);
-  try {
-    return await action(new Sandboxes(transport, contextFrom(config, true)));
-  } catch (error) {
-    await transport.close();
-    throw error;
-  }
 }
 
 function contextFrom(config: ConnectionConfig, ownsControl = false): SandboxContext {

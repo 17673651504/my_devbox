@@ -87,7 +87,19 @@ export class Git {
     repository: string,
     options: GitNetworkOptions & { remote?: string; branch?: string } = {},
   ): Promise<CommandResult> {
-    return this.#network('pull', repository, options);
+    const remote = options.remote ?? 'origin';
+    assertPositional(remote, 'remote');
+    if (options.branch !== undefined) {
+      assertPositional(options.branch, 'branch');
+    }
+    const command = inRepository(repository, 'pull', remote);
+    if (options.branch) {
+      command.push(options.branch);
+    }
+    return this.#run(command, {
+      ...options,
+      timeoutMs: options.timeoutMs === undefined ? 300_000 : options.timeoutMs,
+    });
   }
 
   /** Pushes to the remote; defaults to `origin` and a 300s timeout. */
@@ -95,7 +107,19 @@ export class Git {
     repository: string,
     options: GitNetworkOptions & { remote?: string; branch?: string } = {},
   ): Promise<CommandResult> {
-    return this.#network('push', repository, options);
+    const remote = options.remote ?? 'origin';
+    assertPositional(remote, 'remote');
+    if (options.branch !== undefined) {
+      assertPositional(options.branch, 'branch');
+    }
+    const command = inRepository(repository, 'push', remote);
+    if (options.branch) {
+      command.push(options.branch);
+    }
+    return this.#run(command, {
+      ...options,
+      timeoutMs: options.timeoutMs === undefined ? 300_000 : options.timeoutMs,
+    });
   }
 
   /** Sets a repository-local git config value. */
@@ -105,26 +129,6 @@ export class Git {
     }
     assertPositional(value, 'config value');
     return this.#run(inRepository(repository, 'config', key, value));
-  }
-
-  async #network(
-    operation: 'pull' | 'push',
-    repository: string,
-    options: GitNetworkOptions & { remote?: string; branch?: string },
-  ): Promise<CommandResult> {
-    const remote = options.remote ?? 'origin';
-    assertPositional(remote, 'remote');
-    if (options.branch !== undefined) {
-      assertPositional(options.branch, 'branch');
-    }
-    const command = inRepository(repository, operation, remote);
-    if (options.branch) {
-      command.push(options.branch);
-    }
-    return this.#run(command, {
-      ...options,
-      timeoutMs: options.timeoutMs === undefined ? 300_000 : options.timeoutMs,
-    });
   }
 
   #run(command: string[], options: GitNetworkOptions = {}): Promise<CommandResult> {

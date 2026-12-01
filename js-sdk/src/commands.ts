@@ -4,7 +4,7 @@
 
 import { Buffer } from 'node:buffer';
 import { CommandExitError, ConfigurationError, ProtocolError } from './errors.js';
-import type { ConnectStream, TransportProvider } from './internal/transport.js';
+import type { ConnectStream, Transport } from './internal/transport.js';
 import { numberValue, objectValue, pick, pickOr, type WireObject } from './internal/wire.js';
 import {
   type CommandResult,
@@ -15,6 +15,7 @@ import {
 } from './models.js';
 
 const PROCESS = '/process.Process';
+type TransportProvider = () => Promise<Transport>;
 /** Callback receiving one decoded chunk of process output. */
 export type OutputHandler = (value: string) => void | Promise<void>;
 
@@ -269,7 +270,10 @@ export class Commands {
     }
     const request = { ...body };
     if (options.pty) {
-      request.pty = { size: ptySize(options.pty) };
+      if (options.pty.rows < 1 || options.pty.cols < 1) {
+        throw new RangeError('PTY rows and cols must be positive');
+      }
+      request.pty = { size: { rows: options.pty.rows, cols: options.pty.cols } };
     }
     const transport = await this.#transport();
     const stream = transport.connectStream(
@@ -318,7 +322,7 @@ export class Commands {
   /** @internal */
   async sendInput(pid: number, data: string | Uint8Array, stream: 'stdin' | 'pty'): Promise<void> {
     validatePid(pid);
-    const bytes = Buffer.from(data);
+    const bytes = typeof data === 'string' ? Buffer.from(data) : Buffer.from(data);
     await (await this.#transport()).connectUnary(`${PROCESS}/SendInput`, {
       process: { pid },
       input: { [stream]: bytes.toString('base64') },
@@ -454,12 +458,4 @@ export function validatePid(pid: number): void {
   if (!Number.isInteger(pid) || pid < 1) {
     throw new RangeError('pid must be a positive integer');
   }
-}
-
-/** @internal Validates terminal dimensions and shapes them for the wire payload. */
-export function ptySize(size: PtySize): { rows: number; cols: number } {
-  if (size.rows < 1 || size.cols < 1) {
-    throw new RangeError('PTY rows and cols must be positive');
-  }
-  return { rows: size.rows, cols: size.cols };
 }

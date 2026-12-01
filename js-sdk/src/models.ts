@@ -30,15 +30,6 @@ export type SandboxState = (typeof SandboxState)[keyof typeof SandboxState];
 export const FileType = { File: 'file', Directory: 'directory', Symlink: 'symlink' } as const;
 export type FileType = (typeof FileType)[keyof typeof FileType];
 
-const SANDBOX_STATES = new Set<string>(Object.values(SandboxState));
-// A Map avoids consulting Object.prototype for server-controlled type names.
-const FILE_TYPE_ALIASES = new Map<string, string>([
-  ['FILE_TYPE_FILE', FileType.File],
-  ['FILE_TYPE_DIRECTORY', FileType.Directory],
-  ['FILE_TYPE_SYMLINK', FileType.Symlink],
-]);
-const FILE_TYPES = new Set<string>(Object.values(FileType));
-
 /** Deadline behavior requested at sandbox creation. */
 export interface SandboxLifecycle {
   onTimeout?: 'kill' | 'pause';
@@ -177,7 +168,7 @@ export interface Page<T> {
  */
 export function parseSandboxInfo(value: WireObject): SandboxInfo {
   const state = stringValue(pickOr(value, 'running', 'state', 'status'));
-  if (!SANDBOX_STATES.has(state)) {
+  if (!Object.values(SandboxState).includes(state as SandboxState)) {
     throw new ProtocolError('DevBox returned an invalid SandboxState');
   }
   const lifecycle =
@@ -263,8 +254,15 @@ export function parseProcessInfo(value: WireObject): ProcessInfo {
 /** Parses a filesystem entry into {@link FileInfo}; throws on unknown file types. */
 export function parseFileInfo(value: WireObject): FileInfo {
   const rawType = stringValue(pickOr(value, 'file', 'type'));
-  const type = FILE_TYPE_ALIASES.get(rawType) ?? rawType;
-  if (!FILE_TYPES.has(type)) {
+  const type =
+    (
+      {
+        FILE_TYPE_FILE: 'file',
+        FILE_TYPE_DIRECTORY: 'directory',
+        FILE_TYPE_SYMLINK: 'symlink',
+      } as Record<string, FileType>
+    )[rawType] ?? rawType;
+  if (!Object.values(FileType).includes(type as FileType)) {
     throw new ProtocolError('DevBox returned an invalid FileType');
   }
   return {

@@ -26,9 +26,6 @@ type FetchResponse = Awaited<ReturnType<typeof fetch>>;
 export type QueryValue = string | number | boolean | null | undefined;
 export type Query = Record<string, QueryValue>;
 
-/** Resolves the current data-plane transport of a sandbox handle. */
-export type TransportProvider = () => Promise<Transport>;
-
 export interface RequestOptions {
   json?: unknown;
   body?: Uint8Array | ReadableStream<Uint8Array>;
@@ -177,9 +174,16 @@ export class Transport {
   }
 
   /** Sends a request and returns the raw, unread response for streaming consumption. */
-  requestRaw(method: string, path: string, options: RequestOptions = {}): Promise<FetchResponse> {
-    // #send already maps every failure, so no second mapping layer is needed.
-    return this.#send(method, path, options);
+  async requestRaw(
+    method: string,
+    path: string,
+    options: RequestOptions = {},
+  ): Promise<FetchResponse> {
+    try {
+      return await this.#send(method, path, options);
+    } catch (error) {
+      throw mapTransportError(error);
+    }
   }
 
   async requestBytes(
@@ -251,7 +255,7 @@ export class Transport {
     for (const stream of this.#streams) {
       stream.close();
     }
-    if (this.#ownsDispatcher) {
+    if (this.#ownsDispatcher && 'close' in this.#dispatcher) {
       await this.#dispatcher.close();
     }
   }
@@ -314,7 +318,6 @@ export class Transport {
 }
 
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
-const JSON_DECODER = new TextDecoder();
 
 export class ConnectDecoder {
   #buffer: Uint8Array<ArrayBufferLike> = new Uint8Array();
@@ -505,7 +508,7 @@ function connectFrame(value: unknown): Uint8Array {
 function decodeObject(value: Uint8Array): WireObject {
   try {
     return objectValue(
-      JSON.parse(JSON_DECODER.decode(value)),
+      JSON.parse(new TextDecoder().decode(value)),
       'EnvD returned an invalid Connect message',
     );
   } catch (error) {
