@@ -8,14 +8,8 @@ import { contextFrom, controlTransport, Sandboxes } from './sandbox.js';
 import { Templates } from './templates.js';
 
 /**
- * Entry point of the SDK. Owns the control-plane transport and exposes the
- * sandbox and template namespaces.
- *
- * ```ts
- * const devbox = new DevBox({ apiKey: process.env.DEVBOX_API_KEY });
- * const sandbox = await devbox.sandboxes.create();
- * await devbox.close();
- * ```
+ * Entry point of the SDK; owns the control-plane transport and exposes the
+ * `sandboxes` / `templates` namespaces.
  */
 export class DevBox {
   readonly sandboxes: Sandboxes;
@@ -23,8 +17,7 @@ export class DevBox {
   readonly #transport: Transport;
 
   /**
-   * Builds a client. Credentials are resolved from `options.apiKey` or the
-   * `DEVBOX_API_KEY` / `E2B_API_KEY` environment variables.
+   * Credentials come from `options.apiKey` or `DEVBOX_API_KEY` / `E2B_API_KEY`.
    */
   constructor(options: DevBoxOptions = {}) {
     const config = resolveConfig(options);

@@ -2,13 +2,10 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-import { CommandHandle, type Commands, validatePid } from './commands.js';
-import type { Transport } from './internal/transport.js';
+import { CommandHandle, type Commands, ptySize, validatePid } from './commands.js';
+import type { TransportProvider } from './internal/transport.js';
 import type { PtySize } from './models.js';
 
-type TransportProvider = () => Promise<Transport>;
-
-/** Options for {@link Pty.start}. */
 export interface PtyStartOptions {
   size?: PtySize;
   envs?: Record<string, string>;
@@ -19,9 +16,8 @@ export interface PtyStartOptions {
 }
 
 /**
- * Interactive terminal sessions in the sandbox. Input goes through
- * {@link CommandHandle.sendStdin}, output arrives via the handle's event
- * stream. Accessed via {@link Sandbox.pty}.
+ * Interactive terminal sessions; input through {@link CommandHandle.sendStdin},
+ * output via the handle's event stream. Accessed via {@link Sandbox.pty}.
  */
 export class Pty {
   readonly #commands: Commands;
@@ -33,8 +29,8 @@ export class Pty {
   }
 
   /**
-   * Starts an interactive PTY session (a login shell by default) and returns
-   * its handle. The first event carries the process PID.
+   * Starts a PTY session (a login shell by default); the first event carries
+   * the process PID.
    */
   async start(command = '/bin/bash', options: PtyStartOptions = {}): Promise<CommandHandle> {
     const size = options.size ?? { rows: 24, cols: 80 };
@@ -73,15 +69,11 @@ export class Pty {
     );
   }
 
-  /** Resizes the PTY of a running process. */
   async resize(pid: number, size: PtySize): Promise<void> {
     validatePid(pid);
-    if (size.rows < 1 || size.cols < 1) {
-      throw new RangeError('PTY rows and cols must be positive');
-    }
     await (await this.#transport()).connectUnary('/process.Process/Update', {
       process: { pid },
-      pty: { size: { rows: size.rows, cols: size.cols } },
+      pty: { size: ptySize(size) },
     });
   }
 }

@@ -4,7 +4,7 @@
 
 import { Buffer } from 'node:buffer';
 import { CommandExitError, ConfigurationError, ProtocolError } from './errors.js';
-import type { ConnectStream, Transport } from './internal/transport.js';
+import type { ConnectStream, TransportProvider } from './internal/transport.js';
 import { numberValue, objectValue, pick, pickOr, type WireObject } from './internal/wire.js';
 import {
   type CommandResult,
@@ -15,11 +15,9 @@ import {
 } from './models.js';
 
 const PROCESS = '/process.Process';
-type TransportProvider = () => Promise<Transport>;
 /** Callback receiving one decoded chunk of process output. */
 export type OutputHandler = (value: string) => void | Promise<void>;
 
-/** Options for {@link Commands.run}. */
 export interface RunOptions {
   background?: boolean;
   envs?: Record<string, string>;
@@ -34,7 +32,6 @@ export interface RunOptions {
   check?: boolean;
 }
 
-/** Options for {@link CommandHandle.wait}. */
 export interface WaitOptions {
   onStdout?: OutputHandler;
   onStderr?: OutputHandler;
@@ -49,12 +46,10 @@ interface EventSource {
 }
 
 /**
- * Handle to a process started in the sandbox. Created by
- * `commands.run(..., { background: true })`, `commands.connect()` or
- * `pty.start()`. Consumes the process event stream until exit.
+ * Handle to a process in the sandbox, created by background `run()`,
+ * `connect()` or `pty.start()`; consumes the event stream until exit.
  */
 export class CommandHandle {
-  /** Process ID inside the sandbox. */
   readonly pid: number;
   readonly #commands: Commands;
   readonly #inputStream: 'stdin' | 'pty';
@@ -143,7 +138,6 @@ export class CommandHandle {
     await this.#commands.sendSignal(this.pid, signal);
   }
 
-  /** Force-kills the process (`SIGKILL`). */
   kill(): Promise<void> {
     return this.sendSignal('SIGKILL');
   }
@@ -178,15 +172,12 @@ export class Commands {
   async run(command: string, options?: RunOptions & { background?: false }): Promise<CommandResult>;
   /** Run a command, returning a handle or result according to background. */
   async run(command: string, options: RunOptions): Promise<CommandResult | CommandHandle>;
-  /** Implementation of the {@link Commands.run} overloads. */
   async run(command: string, options: RunOptions = {}): Promise<CommandResult | CommandHandle> {
     if (options.background && (options.onStdout || options.onStderr)) {
       throw new TypeError('background output callbacks belong on handle.wait()');
     }
-    // No wall-clock cap by default: timeoutMs aborts the whole event stream,
-    // so the old 60s default killed legitimate long-running commands at 60s
-    // while the remote process kept going. Callers who want a bound pass an
-    // explicit timeoutMs (null disables the cap).
+    // No wall-clock cap by default: timeoutMs aborts the whole event stream, so a
+    // default cap killed long-running commands while the remote kept going.
     const handle = await this.start(commandBody(command, options), {
       timeoutMs: options.timeoutMs === undefined ? null : options.timeoutMs,
       user: options.user,
@@ -212,9 +203,8 @@ export class Commands {
     options: { timeoutMs?: number | null; signal?: AbortSignal } = {},
   ): Promise<CommandHandle> {
     validatePid(pid);
-    // Default to no stream timeout: a reconnect handle follows a long-running
-    // process and must not be cut off by a wall-clock abort. Explicit
-    // timeoutMs still caps the stream.
+    // Default to no stream timeout so a reconnected handle is not cut off by a
+    // wall-clock abort; an explicit timeoutMs still caps the stream.
     const timeoutMs = options.timeoutMs === undefined ? null : options.timeoutMs;
     return CommandHandle.fromProcess(
       pid,
@@ -248,7 +238,6 @@ export class Commands {
     await (await this.#transport()).connectUnary(`${PROCESS}/CloseStdin`, { process: { pid } });
   }
 
-  /** Delivers `SIGTERM` or `SIGKILL` to a running process. */
   async sendSignal(pid: number, signal: 'SIGTERM' | 'SIGKILL'): Promise<void> {
     validatePid(pid);
     await (await this.#transport()).connectUnary(`${PROCESS}/SendSignal`, {
@@ -280,10 +269,7 @@ export class Commands {
     }
     const request = { ...body };
     if (options.pty) {
-      if (options.pty.rows < 1 || options.pty.cols < 1) {
-        throw new RangeError('PTY rows and cols must be positive');
-      }
-      request.pty = { size: { rows: options.pty.rows, cols: options.pty.cols } };
+      request.pty = { size: ptySize(options.pty) };
     }
     const transport = await this.#transport();
     const stream = transport.connectStream(
@@ -332,7 +318,7 @@ export class Commands {
   /** @internal */
   async sendInput(pid: number, data: string | Uint8Array, stream: 'stdin' | 'pty'): Promise<void> {
     validatePid(pid);
-    const bytes = typeof data === 'string' ? Buffer.from(data) : Buffer.from(data);
+    const bytes = Buffer.from(data);
     await (await this.#transport()).connectUnary(`${PROCESS}/SendInput`, {
       process: { pid },
       input: { [stream]: bytes.toString('base64') },
@@ -371,7 +357,6 @@ async function firstPid(events: AsyncIterator<WireObject>, action: string): Prom
   return pid;
 }
 
-/** Extracts decoded output chunks from a single Connect data frame. */
 function extractChunks(
   data: Record<string, unknown>,
   stdoutDecoder: TextDecoder,
@@ -392,7 +377,6 @@ function extractChunks(
   return chunks;
 }
 
-/** Dispatches decoded chunks to the output buffers and callbacks. */
 async function dispatchChunks(
   chunks: OutputChunk[],
   stdout: string[],
@@ -470,4 +454,12 @@ export function validatePid(pid: number): void {
   if (!Number.isInteger(pid) || pid < 1) {
     throw new RangeError('pid must be a positive integer');
   }
+}
+
+/** @internal Validates terminal dimensions and shapes them for the wire payload. */
+export function ptySize(size: PtySize): { rows: number; cols: number } {
+  if (size.rows < 1 || size.cols < 1) {
+    throw new RangeError('PTY rows and cols must be positive');
+  }
+  return { rows: size.rows, cols: size.cols };
 }

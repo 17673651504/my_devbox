@@ -1,8 +1,7 @@
 /**
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  *
- * Streaming / concurrency scenario tests: frame-splitting decoder, the
- * single-flight credential refresh, and kill terminal semantics.
+ * Streaming/concurrency: frame-splitting decoder, single-flight refresh, kill.
  */
 
 import type { Buffer } from 'node:buffer';
@@ -49,9 +48,8 @@ describe('streaming / concurrency scenarios', () => {
       ...decoder.feed(full.subarray(17, 40)),
       ...decoder.feed(full.subarray(40)),
     ];
-    // Frames only complete as their bytes arrive: the start event decodes
-    // from the final chunk, and the trailer (the Connect end-of-stream
-    // marker) terminates the stream without being emitted as an event.
+    // Frames only complete as their bytes arrive; the trailer ends the stream
+    // without being emitted as an event.
     expect(events).toHaveLength(2);
     expect(events[0]).toEqual({ event: { start: { pid: 7 } } });
     expect(events[1]).toEqual({ event: { end: { exitCode: 0 } } });
@@ -101,7 +99,6 @@ describe('streaming / concurrency scenarios', () => {
     ]);
     expect(a.exitCode).toBe(0);
     expect(b.exitCode).toBe(0);
-    // Both concurrent starters shared one /connect refresh:
     expect(refreshCalls).toBe(1);
   });
 

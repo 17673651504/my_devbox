@@ -11,16 +11,14 @@ export interface GitCredentials {
   password: string;
 }
 
-/** Options for network-bound git operations. */
 export interface GitNetworkOptions {
   credentials?: GitCredentials;
   timeoutMs?: number | null;
 }
 
 /**
- * Git operations inside the sandbox, executed through
- * {@link Commands.run} against the sandbox's git binary. Accessed via
- * {@link Sandbox.git}.
+ * Git operations inside the sandbox, executed through {@link Commands.run}
+ * against the sandbox's git binary; accessed via {@link Sandbox.git}.
  */
 export class Git {
   readonly #commands: Commands;
@@ -54,12 +52,10 @@ export class Git {
     });
   }
 
-  /** Prints the working tree status (`git status --short --branch`). */
   async status(repository: string): Promise<CommandResult> {
     return this.#run(inRepository(repository, 'status', '--short', '--branch'));
   }
 
-  /** Checks out a reference; `options.create` creates a new branch (`-b`). */
   async checkout(
     repository: string,
     reference: string,
@@ -71,7 +67,6 @@ export class Git {
     );
   }
 
-  /** Stages paths for commit (defaults to `.`). */
   async add(repository: string, paths: string | readonly string[] = '.'): Promise<CommandResult> {
     const values = typeof paths === 'string' ? [paths] : paths;
     if (values.length === 0) {
@@ -80,7 +75,6 @@ export class Git {
     return this.#run(inRepository(repository, 'add', '--', ...values));
   }
 
-  /** Creates a commit with the given message. */
   async commit(repository: string, message: string): Promise<CommandResult> {
     if (!message.trim()) {
       throw new TypeError('commit message must not be blank');
@@ -88,53 +82,49 @@ export class Git {
     return this.#run(inRepository(repository, 'commit', '-m', message));
   }
 
-  /** Pulls from the remote (default `origin`); defaults to a 300s timeout. */
+  /** Pulls from the remote; defaults to `origin` and a 300s timeout. */
   async pull(
     repository: string,
     options: GitNetworkOptions & { remote?: string; branch?: string } = {},
   ): Promise<CommandResult> {
-    const remote = options.remote ?? 'origin';
-    assertPositional(remote, 'remote');
-    if (options.branch !== undefined) {
-      assertPositional(options.branch, 'branch');
-    }
-    const command = inRepository(repository, 'pull', remote);
-    if (options.branch) {
-      command.push(options.branch);
-    }
-    return this.#run(command, {
-      ...options,
-      timeoutMs: options.timeoutMs === undefined ? 300_000 : options.timeoutMs,
-    });
+    return this.#network('pull', repository, options);
   }
 
-  /** Pushes to the remote (default `origin`); defaults to a 300s timeout. */
+  /** Pushes to the remote; defaults to `origin` and a 300s timeout. */
   async push(
     repository: string,
     options: GitNetworkOptions & { remote?: string; branch?: string } = {},
   ): Promise<CommandResult> {
-    const remote = options.remote ?? 'origin';
-    assertPositional(remote, 'remote');
-    if (options.branch !== undefined) {
-      assertPositional(options.branch, 'branch');
-    }
-    const command = inRepository(repository, 'push', remote);
-    if (options.branch) {
-      command.push(options.branch);
-    }
-    return this.#run(command, {
-      ...options,
-      timeoutMs: options.timeoutMs === undefined ? 300_000 : options.timeoutMs,
-    });
+    return this.#network('push', repository, options);
   }
 
-  /** Sets a repository-local git config value (`git config key value`). */
+  /** Sets a repository-local git config value. */
   async setConfig(repository: string, key: string, value: string): Promise<CommandResult> {
     if (!/^[A-Za-z][A-Za-z0-9.]*$/.test(key)) {
       throw new TypeError('git config key must match [A-Za-z][A-Za-z0-9.]*');
     }
     assertPositional(value, 'config value');
     return this.#run(inRepository(repository, 'config', key, value));
+  }
+
+  async #network(
+    operation: 'pull' | 'push',
+    repository: string,
+    options: GitNetworkOptions & { remote?: string; branch?: string },
+  ): Promise<CommandResult> {
+    const remote = options.remote ?? 'origin';
+    assertPositional(remote, 'remote');
+    if (options.branch !== undefined) {
+      assertPositional(options.branch, 'branch');
+    }
+    const command = inRepository(repository, operation, remote);
+    if (options.branch) {
+      command.push(options.branch);
+    }
+    return this.#run(command, {
+      ...options,
+      timeoutMs: options.timeoutMs === undefined ? 300_000 : options.timeoutMs,
+    });
   }
 
   #run(command: string[], options: GitNetworkOptions = {}): Promise<CommandResult> {
@@ -185,11 +175,8 @@ function inRepository(repository: string, ...arguments_: string[]): string[] {
 }
 
 /**
- * Defense-in-depth against git option injection: shellQuote protects the
- * shell, but git itself parses leading "-" as an option. Positional
- * arguments (paths, references, remotes, config values) must never start
- * with one; values of real options (`--branch x`, `-m x`) are consumed by
- * the option and stay exempt.
+ * Defends against git option injection: git parses a leading "-" as an option,
+ * so positional values must never start with one.
  */
 function assertPositional(value: string, name: string): void {
   if (value.startsWith('-')) {
@@ -198,10 +185,8 @@ function assertPositional(value: string, name: string): void {
 }
 
 /**
- * Restricts clone URLs to transports that cannot execute commands:
- * the http/https/ssh/git schemes and scheme-less local/scp-like paths.
- * Rejects `ext::<cmd>` (spawns a command), `file::`/`file://` and any other
- * custom transport helpers, and leading "-" (option injection).
+ * Restricts clone URLs to transports that cannot execute commands (http, https,
+ * ssh, git, scheme-less paths); rejects `ext::<cmd>`, `file::` and leading "-".
  */
 function assertGitUrl(url: string): void {
   if (url.startsWith('-')) {

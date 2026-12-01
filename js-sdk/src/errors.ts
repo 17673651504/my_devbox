@@ -2,6 +2,8 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
+import type { CommandResult } from './models.js';
+
 /** One structured detail entry from a DevBox API error response. */
 export interface ErrorDetail {
   code: string;
@@ -9,7 +11,6 @@ export interface ErrorDetail {
   target?: string;
 }
 
-/** Options accepted by every {@link DevBoxError} constructor. */
 export interface DevBoxErrorOptions {
   code?: string;
   statusCode?: number;
@@ -62,19 +63,11 @@ export class ServiceUnavailableError extends DevBoxError {}
 /** The server response violated the SDK protocol expectations. */
 export class ProtocolError extends DevBoxError {}
 
-/** The subset of {@link CommandResult} carried by {@link CommandExitError}. */
-export interface CommandResultLike {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-  pid?: number;
-}
-
 /** Thrown by `run`/`wait` when a command exits nonzero and `check` is true. */
 export class CommandExitError extends DevBoxError {
-  readonly result: CommandResultLike;
+  readonly result: CommandResult;
 
-  constructor(result: CommandResultLike) {
+  constructor(result: CommandResult) {
     super(`command exited with status ${result.exitCode}`, { code: 'COMMAND_EXIT' });
     this.result = result;
   }

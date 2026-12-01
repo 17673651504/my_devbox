@@ -33,7 +33,6 @@ const TOKEN_REFRESH_WINDOW_SECONDS = 300;
 const CONNECT_TOKEN_REFRESHED_HEADER = 'X-Devbox-Connect-Token-Refreshed';
 const CONNECT_TOKEN_EXPIRATION_HEADER = 'X-Devbox-Connect-Token-Expiration';
 
-/** Options for {@link Sandboxes.create}. */
 export interface CreateSandboxOptions {
   timeout?: number;
   envs?: Readonly<Record<string, string>>;
@@ -43,18 +42,15 @@ export interface CreateSandboxOptions {
   network?: { allowPublicTraffic?: boolean };
 }
 
-/** Options for {@link Sandboxes.connect}. */
 export interface ConnectSandboxOptions {
   timeout?: number;
 }
 
-/** Options for {@link Sandbox.pause}. */
 export interface PauseSandboxOptions {
   memory?: boolean;
   mode?: 'full' | 'filesystem';
 }
 
-/** Options for {@link Sandboxes.list}. */
 export interface ListSandboxesOptions {
   template?: string;
   metadata?: string;
@@ -74,9 +70,8 @@ export interface SandboxContext {
 }
 
 /**
- * Sandbox operations against the Manager API. Accessed via
- * {@link DevBox.sandboxes}. Each create/connect returns a ready-to-use
- * {@link Sandbox} handle with a live envd connection.
+ * Sandbox operations against the Manager API; create/connect return a
+ * {@link Sandbox} handle with a live envd connection; reached via {@link DevBox.sandboxes}.
  */
 export class Sandboxes {
   readonly #transport: Transport;
@@ -87,10 +82,7 @@ export class Sandboxes {
     this.#context = context;
   }
 
-  /**
-   * Creates a sandbox from a template (default "default") and returns its
-   * handle with a live envd connection.
-   */
+  /** Creates a sandbox from a template (default "default") with a live envd connection. */
   async create(template = 'default', options: CreateSandboxOptions = {}): Promise<Sandbox> {
     const payload = await this.#transport.request('POST', '/sandboxes', {
       json: createBody(template, options),
@@ -99,10 +91,7 @@ export class Sandboxes {
     return Sandbox.fromConnection(this.#transport, info, connection, this.#context);
   }
 
-  /**
-   * Connects to an existing sandbox (auto-resuming it when paused) and
-   * returns its handle with fresh credentials.
-   */
+  /** Connects to an existing sandbox (auto-resuming it when paused) with fresh credentials. */
   async connect(sandboxId: string, options: ConnectSandboxOptions = {}): Promise<Sandbox> {
     const payload = await this.#transport.request(
       'POST',
@@ -115,14 +104,12 @@ export class Sandboxes {
     return Sandbox.fromConnection(this.#transport, info, connection, this.#context);
   }
 
-  /** Returns full details for a sandbox. */
   async get(sandboxId: string): Promise<SandboxInfo> {
     return parseSandboxInfo(
       objectValue(await this.#transport.request('GET', `/sandboxes/${identifier(sandboxId)}`)),
     );
   }
 
-  /** Returns a filtered, paginated list of sandboxes. */
   async list(options: ListSandboxesOptions = {}): Promise<Page<SandboxInfo>> {
     const params: Record<string, string | number> = {};
     if (options.template) {
@@ -166,9 +153,7 @@ export class Sandboxes {
 
 /**
  * Handle of a single sandbox: cached info, connection credentials and the
- * data-plane namespaces (commands, files, pty, git, envd). Created by
- * {@link Sandboxes.create}/{@link Sandboxes.connect} or the static
- * {@link Sandbox.create}/{@link Sandbox.connect} shortcuts.
+ * data-plane namespaces; created by {@link Sandboxes} or the static shortcuts.
  */
 export class Sandbox {
   readonly commands: Commands;
@@ -185,8 +170,7 @@ export class Sandbox {
   // refreshes so parallel requests share one Manager call.
   #refreshInFlight?: Promise<void>;
   // Terminal-state flags: a closed or killed handle no longer owns its
-  // transports, so data-plane and lifecycle entry points refuse to run
-  // (and never silently rebuild a transport with a fresh Agent).
+  // transports, so entry points refuse to run instead of rebuilding them.
   #closed = false;
   #killed = false;
 
@@ -218,49 +202,29 @@ export class Sandbox {
   }
 
   /**
-   * Shortcut that creates a sandbox with its own control transport; pass
-   * {@link DevBoxOptions} (eg. `apiKey`) alongside {@link CreateSandboxOptions}.
+   * Shortcut that creates a sandbox with its own control transport; accepts
+   * `apiKey` alongside {@link CreateSandboxOptions}.
    */
-  static async create(
+  static create(
     template = 'default',
     options: CreateSandboxOptions & DevBoxOptions = {},
   ): Promise<Sandbox> {
-    const config = resolveConfig(options);
-    const transport = controlTransport(config);
-    try {
-      const sandbox = await new Sandboxes(transport, contextFrom(config, true)).create(
-        template,
-        options,
-      );
-      return sandbox;
-    } catch (error) {
-      await transport.close();
-      throw error;
-    }
+    return withControlTransport(options, (sandboxes) => sandboxes.create(template, options));
   }
 
   /**
-   * Shortcut that connects to an existing sandbox with its own control
-   * transport; pass {@link DevBoxOptions} (eg. `apiKey`) alongside
-   * {@link ConnectSandboxOptions}.
+   * Shortcut that connects with its own control transport; accepts `apiKey`
+   * alongside {@link ConnectSandboxOptions}.
    */
-  static async connect(
+  static connect(
     sandboxId: string,
     options: DevBoxOptions & ConnectSandboxOptions = {},
   ): Promise<Sandbox> {
-    const config = resolveConfig(options);
-    const transport = controlTransport(config);
-    try {
-      return await new Sandboxes(transport, contextFrom(config, true)).connect(sandboxId, {
-        timeout: options.timeout,
-      });
-    } catch (error) {
-      await transport.close();
-      throw error;
-    }
+    return withControlTransport(options, (sandboxes) =>
+      sandboxes.connect(sandboxId, { timeout: options.timeout }),
+    );
   }
 
-  /** The sandbox ID of this handle. */
   get sandboxId(): string {
     return this.#info.sandboxId;
   }
@@ -351,9 +315,8 @@ export class Sandbox {
   }
 
   /**
-   * Kills the sandbox. Returns false (instead of throwing) when the sandbox
-   * was already gone; closes the gateway transport either way. A gateway
-   * close failure never overrides the kill result.
+   * Kills the sandbox. Returns false (instead of throwing) when it was already
+   * gone; a gateway close failure never overrides the DELETE outcome.
    */
   async kill(): Promise<boolean> {
     if (this.#killed) {
@@ -362,6 +325,7 @@ export class Sandbox {
     if (this.#closed) {
       throw new ConflictError('sandbox handle has been closed');
     }
+    let removed = true;
     try {
       await this.#control.request('DELETE', `/sandboxes/${identifier(this.sandboxId)}`);
     } catch (error) {
@@ -371,13 +335,10 @@ export class Sandbox {
       ) {
         throw error;
       }
-      this.#killed = true;
-      this.#info = { ...this.#info, state: SandboxState.Stopped };
-      return false;
+      removed = false;
     } finally {
-      // Best-effort local teardown: a close failure must not override
-      // kill()'s boolean return or mask the DELETE outcome, and the sandbox
-      // is gone either way.
+      // Best-effort local teardown: a close failure must not override the
+      // kill() return or mask the DELETE outcome.
       try {
         await this.#closeGateway();
       } catch {
@@ -386,13 +347,12 @@ export class Sandbox {
     }
     this.#killed = true;
     this.#info = { ...this.#info, state: SandboxState.Stopped };
-    return true;
+    return removed;
   }
 
   /**
-   * Releases the resources of this handle (gateway transport and, when the
-   * handle owns it, the control transport). Does not stop the sandbox. The
-   * handle is terminal afterwards: data-plane access throws.
+   * Releases this handle's transports (the control one only when the handle
+   * owns it); does not stop the sandbox, and the handle is terminal afterwards.
    */
   async close(): Promise<void> {
     if (this.#closed) {
@@ -406,10 +366,8 @@ export class Sandbox {
   }
 
   /**
-   * Guards the handle's entry points: a closed or killed handle no longer
-   * owns its transports, and silently rebuilding them (fresh Agent
-   * included) would leak connections and keep data-plane traffic flowing
-   * after the caller believes the handle is dead.
+   * Guards entry points: a closed or killed handle no longer owns its
+   * transports, and rebuilding them would leak connections.
    */
   #ensureUsable(): void {
     if (this.#killed) {
@@ -589,6 +547,21 @@ function controlTransport(config: ConnectionConfig): Transport {
     timeoutMs: config.controlTimeoutMs,
     dispatcher: config.dispatcher,
   });
+}
+
+/** Owns a control transport for a static shortcut, closing it when `action` fails. */
+async function withControlTransport<T>(
+  options: DevBoxOptions,
+  action: (sandboxes: Sandboxes) => Promise<T>,
+): Promise<T> {
+  const config = resolveConfig(options);
+  const transport = controlTransport(config);
+  try {
+    return await action(new Sandboxes(transport, contextFrom(config, true)));
+  } catch (error) {
+    await transport.close();
+    throw error;
+  }
 }
 
 function contextFrom(config: ConnectionConfig, ownsControl = false): SandboxContext {

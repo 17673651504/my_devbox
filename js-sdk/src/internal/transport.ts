@@ -26,6 +26,9 @@ type FetchResponse = Awaited<ReturnType<typeof fetch>>;
 export type QueryValue = string | number | boolean | null | undefined;
 export type Query = Record<string, QueryValue>;
 
+/** Resolves the current data-plane transport of a sandbox handle. */
+export type TransportProvider = () => Promise<Transport>;
+
 export interface RequestOptions {
   json?: unknown;
   body?: Uint8Array | ReadableStream<Uint8Array>;
@@ -174,16 +177,9 @@ export class Transport {
   }
 
   /** Sends a request and returns the raw, unread response for streaming consumption. */
-  async requestRaw(
-    method: string,
-    path: string,
-    options: RequestOptions = {},
-  ): Promise<FetchResponse> {
-    try {
-      return await this.#send(method, path, options);
-    } catch (error) {
-      throw mapTransportError(error);
-    }
+  requestRaw(method: string, path: string, options: RequestOptions = {}): Promise<FetchResponse> {
+    // #send already maps every failure, so no second mapping layer is needed.
+    return this.#send(method, path, options);
   }
 
   async requestBytes(
@@ -255,7 +251,7 @@ export class Transport {
     for (const stream of this.#streams) {
       stream.close();
     }
-    if (this.#ownsDispatcher && 'close' in this.#dispatcher) {
+    if (this.#ownsDispatcher) {
       await this.#dispatcher.close();
     }
   }
@@ -318,6 +314,7 @@ export class Transport {
 }
 
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+const JSON_DECODER = new TextDecoder();
 
 export class ConnectDecoder {
   #buffer: Uint8Array<ArrayBufferLike> = new Uint8Array();
@@ -334,9 +331,8 @@ export class ConnectDecoder {
       const flags = this.#buffer[0] ?? 0;
       const size = new DataView(this.#buffer.buffer, this.#buffer.byteOffset + 1, 4).getUint32(0);
       if (size > MAX_FRAME_BYTES) {
-        // A larger advertised size would make the decoder buffer indefinitely
-        // (up to 4 GiB per the u32 header) before a single frame completes;
-        // treat it as a broken or hostile EnvD instead.
+        // A larger advertised size would buffer up to 4 GiB before one frame
+        // completes; treat it as a broken or hostile EnvD.
         throw new ProtocolError(
           `EnvD frame size ${size} exceeds the ${MAX_FRAME_BYTES}-byte limit`,
         );
@@ -426,10 +422,8 @@ async function raiseForResponse(response: FetchResponse): Promise<never> {
   throw new ErrorType(message, options);
 }
 
-// Lookup by Map.get, not a plain object literal: an object indexed with a
-// server-controlled code inherits Object.prototype properties ("constructor",
-// "toString", ...), which corrupts the error mapping and loses the original
-// Connect error.
+// Map.get, not an object literal: a server-controlled code would otherwise
+// inherit Object.prototype members and corrupt the error mapping.
 const CONNECT_ERROR_TYPES = new Map<string, [number, typeof DevBoxError]>([
   ['invalid_argument', [400, ValidationError]],
   ['out_of_range', [400, ValidationError]],
@@ -511,7 +505,7 @@ function connectFrame(value: unknown): Uint8Array {
 function decodeObject(value: Uint8Array): WireObject {
   try {
     return objectValue(
-      JSON.parse(new TextDecoder().decode(value)),
+      JSON.parse(JSON_DECODER.decode(value)),
       'EnvD returned an invalid Connect message',
     );
   } catch (error) {
