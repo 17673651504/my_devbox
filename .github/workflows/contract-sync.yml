@@ -1,0 +1,232 @@
+# =============================================================================
+# Contract sync: keep vendored copies of the Manager API contract aligned with
+# the devbox-infra repository.
+#
+# Trigger: every 30 minutes and on demand. It compares the contract on
+# devbox-infra@dev with the vendored copies on this repository's dev branch;
+# when they differ it opens (or refreshes) a "contract update" PR targeting
+# dev. It never pushes directly: a human reviews and merges.
+#
+# Requirements:
+#   - repository secret BOT_TOKEN: a PAT with contents:write + pull_requests:write
+#     on this repository (same secret the triage workflow uses for checkout).
+# =============================================================================
+
+
+name: Contract sync
+
+
+on:
+
+  schedule:
+
+    - cron: "*/30 * * * *"
+
+  workflow_dispatch: {}
+
+
+permissions:
+
+  contents: read
+
+
+jobs:
+
+  sync:
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Checkout this repository (dev)
+
+        uses: actions/checkout@v4
+
+        with:
+
+          ref: dev
+
+          token: ${{ secrets.BOT_TOKEN }}
+
+
+      - name: Fetch contract from devbox-infra@dev
+
+        run: |
+
+          curl -fsSL --retry 3 \
+
+            "https://raw.githubusercontent.com/Cloud-Developer-Department/devbox-infra/dev/components/manager/api/rest/sandbox/openapi.yaml" \
+
+            -o /tmp/contract-upstream.yaml
+
+
+          echo "upstream bytes: $(wc -c < /tmp/contract-upstream.yaml)"
+
+
+      - name: Compare with vendored copy
+
+        id: diff
+
+        run: |
+
+          if diff -q /tmp/contract-upstream.yaml cli/api/rest/manager/openapi.yaml >/dev/null 2>&1; then
+
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+
+            echo "Contract is up to date."
+
+          else
+
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+
+            echo "Contract differs from devbox-infra@dev."
+
+          fi
+
+
+      - name: Update vendored contract
+
+        if: steps.diff.outputs.changed == 'true'
+
+        run: |
+
+          cp /tmp/contract-upstream.yaml cli/api/rest/manager/openapi.yaml
+
+          UPSTREAM_SHA="$(curl -fsSL "https://api.github.com/repos/Cloud-Developer-Department/devbox-infra/commits/dev" | jq -r '.sha[0:7]')"
+
+          UPSTREAM_DATE="$(curl -fsSL "https://api.github.com/repos/Cloud-Developer-Department/devbox-infra/commits/dev" | jq -r '.commit.committer.date[:10]')"
+
+          # Refresh the provenance header inside the copy.
+
+          python3 - "$UPSTREAM_SHA" "$UPSTREAM_DATE" <<'PY'
+
+          import re, sys
+
+          path = "cli/api/rest/manager/openapi.yaml"
+
+          sha, date = sys.argv[1], sys.argv[2]
+
+          with open(path, encoding="utf-8") as handle:
+
+              text = handle.read()
+
+          text = re.sub(r"# Synced from infra commit \w+ \(\d{4}-\d{2}-\d{2}\)",
+
+                        f"# Synced from infra commit {sha} ({date})", text)
+
+          with open(path, "w", encoding="utf-8") as handle:
+
+              handle.write(text)
+
+          PY
+
+
+      - name: Validate the updated contract
+
+        if: steps.diff.outputs.changed == 'true'
+
+        run: |
+
+          python3 -c "import yaml; yaml.safe_load(open('cli/api/rest/manager/openapi.yaml', encoding='utf-8'))"
+
+
+      - name: Create or refresh the contract-update PR
+
+        if: steps.diff.outputs.changed == 'true'
+
+        env:
+
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+
+        run: |
+
+          BRANCH="contract-sync/manager-openapi"
+
+          UPSTREAM_SHA="$(curl -fsSL "https://api.github.com/repos/Cloud-Developer-Department/devbox-infra/commits/dev" | jq -r '.sha[0:7]')"
+
+          TITLE="chore: sync Manager API contract from devbox-infra@${UPSTREAM_SHA}"
+
+          BODY="Automated contract sync from [devbox-infra@dev](https://github.com/Cloud-Developer-Department/devbox-infra/tree/dev)
+
+          (components/manager/api/rest/sandbox/openapi.yaml @ ${UPSTREAM_SHA}).
+
+
+          The vendored copy at \`cli/api/rest/manager/openapi.yaml\` differs from upstream; this PR
+
+          brings it back in line. Reviewers: check the upstream diff, then merge — and update the
+
+          hand-written clients (cli, js-sdk, python-sdk) if the change adds or alters endpoints."
+
+
+          git config user.name "contract-sync-bot"
+
+          git config user.email "contract-sync-bot@users.noreply.github.com"
+
+          git checkout -B "$BRANCH" origin/dev
+
+          git add cli/api/rest/manager/openapi.yaml
+
+          if git diff --cached --quiet; then
+
+            echo "Nothing to commit after checkout (already synced)."
+
+            exit 0
+
+          fi
+
+          git commit -m "$TITLE"
+
+
+          # Push the branch and open/refresh the PR against dev (never push dev directly).
+
+          if git ls-remote --heads origin "$BRANCH" | grep -q "$BRANCH"; then
+
+            git push --force origin "$BRANCH"
+
+          else
+
+            git push origin "$BRANCH"
+
+          fi
+
+
+          PR_NUMBER="$(curl -fsSL -X POST \
+
+            -H "Authorization: Bearer ${BOT_TOKEN}" \
+
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls" \
+
+            -d "{\"title\":\"${TITLE//\"/\\\"}\",\"head\":\"${BRANCH}\",\"base\":\"dev\",\"body\":\"${BODY//\"/\\\"}\"}" \
+
+            | jq -r '.number // empty')"
+
+
+          if [ -n "$PR_NUMBER" ]; then
+
+            echo "Opened PR #$PR_NUMBER"
+
+          else
+
+            # PR already exists: refresh its body with the new upstream sha.
+
+            EXISTING="$(curl -fsSL -H "Authorization: Bearer ${BOT_TOKEN}" \
+
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls?head=${GITHUB_REPOSITORY}:${BRANCH}&base=dev&state=open" \
+
+              | jq -r '.[0].number // empty')"
+
+            if [ -n "$EXISTING" ]; then
+
+              curl -fsSL -X PATCH \
+
+                -H "Authorization: Bearer ${BOT_TOKEN}" \
+
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls/${EXISTING}" \
+
+                -d "{\"title\":\"${TITLE//\"/\\\"}\",\"body\":\"${BODY//\"/\\\"}\"}"
+
+              echo "Refreshed PR #$EXISTING"
+
+            fi
+
+          fi
