@@ -2,6 +2,9 @@ openapi: 3.0.3
 info:
   title: DevBox Service API
   version: 1.0.0
+  # Source of truth: devbox-infra@components/manager/api/rest/sandbox/openapi.yaml (dev branch)
+  # Synced from infra commit fe16e8e (2026-11-30). Kept in sync by the
+  # "contract-sync" workflow, which opens a PR here whenever infra changes it.
   description: >-
     Creates sandboxes and manages their lifecycle and connection credentials.
     E2B clients may use /v2/sandboxes for create/list and /v2/sandboxes/{sandboxID}/connect.
@@ -194,6 +197,53 @@ paths:
         "204": {description: Deadline extended or already sufficient}
         "400": {$ref: "#/components/responses/BadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
+  /sandboxes/{sandboxID}/metrics:
+    parameters:
+      - {$ref: "#/components/parameters/SandboxID"}
+    get:
+      operationId: getSandboxMetrics
+      description: Returns downsampled historical resource metrics. Omitted bounds use the first and last samples stored for this sandbox.
+      parameters:
+        - {name: start, in: query, description: Inclusive start time in Unix seconds., schema: {type: integer, format: int64, minimum: 0}}
+        - {name: end, in: query, description: Inclusive end time in Unix seconds., schema: {type: integer, format: int64, minimum: 0}}
+      responses:
+        "426": {$ref: "#/components/responses/UpgradeRequired"}
+        "200":
+          description: Historical sandbox resource samples
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/SandboxMetricsPoint"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /sandboxes/metrics:
+    get:
+      operationId: listSandboxMetrics
+      description: Returns the latest stored resource sample for each requested sandbox.
+      parameters:
+        - name: sandbox_ids
+          in: query
+          required: true
+          style: form
+          explode: false
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 100
+            items: {type: string, format: uuid}
+      responses:
+        "426": {$ref: "#/components/responses/UpgradeRequired"}
+        "200":
+          description: Latest resource samples by sandbox ID
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SandboxMetricsList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "503": {$ref: "#/components/responses/Unavailable"}
 components:
   securitySchemes:
     ApiKeyAuth:
@@ -261,6 +311,31 @@ components:
         timeout: {type: integer, format: int32, minimum: 10, maximum: 86400}
         memory: {type: boolean, enum: [true]}
         resume: {type: boolean, default: true, description: Connect only; false refuses to wake a paused sandbox.}
+    SandboxMetricsPoint:
+      type: object
+      required: [timestamp, timestampUnix, cpuCount, cpuUsedPct, memTotal, memUsed, memCache, diskTotal, diskUsed, cpuPossible, cpuTarget, cpuTargetAttempts, cpuWritePendingMs, envdVersion]
+      properties:
+        timestamp: {type: string, format: date-time}
+        timestampUnix: {type: integer, format: int64, minimum: 0}
+        cpuCount: {type: integer, minimum: 0}
+        cpuUsedPct: {type: number, minimum: 0, maximum: 100}
+        memTotal: {type: integer, format: int64, minimum: 0}
+        memUsed: {type: integer, format: int64, minimum: 0}
+        memCache: {type: integer, format: int64, minimum: 0}
+        diskTotal: {type: integer, format: int64, minimum: 0}
+        diskUsed: {type: integer, format: int64, minimum: 0}
+        cpuPossible: {type: integer, minimum: 0}
+        cpuTarget: {type: integer, minimum: 0}
+        cpuTargetAttempts: {type: integer, minimum: 0}
+        cpuWritePendingMs: {type: integer, format: int64, minimum: 0}
+        envdVersion: {type: string}
+    SandboxMetricsList:
+      type: object
+      required: [sandboxes]
+      properties:
+        sandboxes:
+          type: object
+          additionalProperties: {$ref: "#/components/schemas/SandboxMetricsPoint"}
     Sandbox:
       type: object
       required: [sandboxID, templateID, state, startedAt, endAt, cpuCount, memoryMB, diskSizeMB, lifecycle]
