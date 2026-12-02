@@ -2,8 +2,8 @@
 # Contract sync: keep vendored copies of the Manager API contract aligned with
 # the devbox-infra repository.
 #
-# Trigger: every 30 minutes and on demand. It compares the contract on
-# devbox-infra@dev with the vendored copies on this repository's dev branch;
+# Trigger: every 4 hours and on demand. It compares the contract on
+# devbox-infra@dev with the vendored copies on this repository's dev branch (cli, js-sdk and python-sdk);
 # when they differ it opens (or refreshes) a "contract update" PR targeting
 # dev. It never pushes directly: a human reviews and merges.
 #
@@ -20,7 +20,7 @@ on:
 
   schedule:
 
-    - cron: "*/30 * * * *"
+    - cron: "0 */4 * * *"
 
   workflow_dispatch: {}
 
@@ -63,34 +63,52 @@ jobs:
           echo "upstream bytes: $(wc -c < /tmp/contract-upstream.yaml)"
 
 
-      - name: Compare with vendored copy
+      - name: Compare with vendored copies
 
         id: diff
 
         run: |
 
-          if diff -q /tmp/contract-upstream.yaml cli/api/rest/manager/openapi.yaml >/dev/null 2>&1; then
+          # Strip comment lines (the vendored copies carry a provenance header
 
-            echo "changed=false" >> "$GITHUB_OUTPUT"
+          # that the upstream contract does not have) before comparing.
 
-            echo "Contract is up to date."
+          strip() { grep -v '^[[:space:]]*#' "$1"; }
 
-          else
+          strip /tmp/contract-upstream.yaml > /tmp/upstream.body
 
-            echo "changed=true" >> "$GITHUB_OUTPUT"
+          CHANGED=false
 
-            echo "Contract differs from devbox-infra@dev."
+          for VENDORED in cli/api/rest/manager/openapi.yaml js-sdk/src/api/manager/openapi.yaml python-sdk/src/devbox/api/manager/openapi.yaml; do
 
-          fi
+            if ! strip "$VENDORED" | diff -q /tmp/upstream.body - >/dev/null 2>&1; then
+
+              CHANGED=true
+
+              echo "$VENDORED differs from devbox-infra@dev."
+
+            else
+
+              echo "$VENDORED is up to date."
+
+            fi
+
+          done
+
+          echo "changed=$CHANGED" >> "$GITHUB_OUTPUT"
 
 
-      - name: Update vendored contract
+      - name: Update vendored contracts
 
         if: steps.diff.outputs.changed == 'true'
 
         run: |
 
           cp /tmp/contract-upstream.yaml cli/api/rest/manager/openapi.yaml
+
+          cp /tmp/contract-upstream.yaml js-sdk/src/api/manager/openapi.yaml
+
+          cp /tmp/contract-upstream.yaml python-sdk/src/devbox/api/manager/openapi.yaml
 
           UPSTREAM_SHA="$(curl -fsSL "https://api.github.com/repos/Cloud-Developer-Department/devbox-infra/commits/dev" | jq -r '.sha[0:7]')"
 
@@ -151,7 +169,7 @@ jobs:
           (components/manager/api/rest/sandbox/openapi.yaml @ ${UPSTREAM_SHA}).
 
 
-          The vendored copy at \`cli/api/rest/manager/openapi.yaml\` differs from upstream; this PR
+          The vendored contract copies (cli/api/rest/manager, js-sdk/src/api/manager, python-sdk/src/devbox/api/manager) differ from upstream; this PR
 
           brings it back in line. Reviewers: check the upstream diff, then merge — and update the
 
@@ -164,7 +182,7 @@ jobs:
 
           git checkout -B "$BRANCH" origin/dev
 
-          git add cli/api/rest/manager/openapi.yaml
+          git add cli/api/rest/manager/openapi.yaml js-sdk/src/api/manager/openapi.yaml python-sdk/src/devbox/api/manager/openapi.yaml
 
           if git diff --cached --quiet; then
 

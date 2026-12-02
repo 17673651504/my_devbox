@@ -1,10 +1,11 @@
+# Vendored contract: devbox-infra@components/manager/api/rest/sandbox/openapi.yaml (dev branch)
+# Synced from infra commit fe16e8e (2026-11-30). Kept in sync by the
+# "contract-sync" workflow, which opens a PR here whenever infra changes it.
+
 openapi: 3.0.3
 info:
   title: DevBox Service API
   version: 1.0.0
-  # Source of truth: devbox-infra@components/manager/api/rest/sandbox/openapi.yaml (dev branch)
-  # Synced from infra commit fe16e8e (2026-11-30). Kept in sync by the
-  # "contract-sync" workflow, which opens a PR here whenever infra changes it.
   description: >-
     Creates sandboxes and manages their lifecycle and connection credentials.
     E2B clients may use /v2/sandboxes for create/list and /v2/sandboxes/{sandboxID}/connect.
