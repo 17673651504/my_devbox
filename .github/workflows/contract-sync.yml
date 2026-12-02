@@ -73,7 +73,7 @@ jobs:
 
           # that the upstream contract does not have) before comparing.
 
-          strip() { grep -v '^[[:space:]]*#' "$1"; }
+          strip() { grep -v '^[[:space:]]*#' "$1" | grep -v '^[[:space:]]*$'; }
 
           strip /tmp/contract-upstream.yaml > /tmp/upstream.body
 
