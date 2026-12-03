@@ -111,6 +111,24 @@ export interface EnvdHealth {
 }
 
 /** One guest-kernel OOM kill event. */
+/** One historical metrics sample of a sandbox, as reported by the Manager API. */
+export interface SandboxMetrics {
+  timestampUnix: number;
+  cpuCount: number;
+  cpuUsedPct: number;
+  memTotal: number;
+  memUsed: number;
+  memCache: number;
+  diskTotal: number;
+  diskUsed: number;
+  timestamp?: Date;
+  cpuPossible?: number;
+  cpuTarget?: number;
+  cpuTargetAttempts?: number;
+  cpuWritePendingMs?: number;
+  envdVersion?: string;
+}
+
 export interface OomKill {
   seq: number;
   process: string;
@@ -166,6 +184,28 @@ export interface Page<T> {
  * Parses a Manager API sandbox payload into {@link SandboxInfo}, accepting
  * snake_case variants; throws {@link ProtocolError} on unknown state/lifecycle.
  */
+/**
+ * Parses a Manager API `/sandboxes/{id}/metrics` payload into
+ * {@link SandboxMetrics}.
+ */
+export function parseMetrics(value: WireObject): SandboxMetrics {
+  return {
+    timestampUnix: numberValue(pick(value, 'timestampUnix')),
+    cpuCount: numberValue(pick(value, 'cpuCount')),
+    cpuUsedPct: numberValue(pick(value, 'cpuUsedPct')),
+    memTotal: numberValue(pick(value, 'memTotal')),
+    memUsed: numberValue(pick(value, 'memUsed')),
+    memCache: numberValue(pick(value, 'memCache')),
+    diskTotal: numberValue(pick(value, 'diskTotal')),
+    diskUsed: numberValue(pick(value, 'diskUsed')),
+    timestamp: optionalDate(value.timestamp),
+    cpuPossible: optionalNumber(value.cpuPossible),
+    cpuTarget: optionalNumber(value.cpuTarget),
+    cpuTargetAttempts: optionalNumber(value.cpuTargetAttempts),
+    cpuWritePendingMs: optionalNumber(value.cpuWritePendingMs),
+    envdVersion: optionalString(value.envdVersion),
+  };
+}
 export function parseSandboxInfo(value: WireObject): SandboxInfo {
   const state = stringValue(pickOr(value, 'running', 'state', 'status'));
   if (!Object.values(SandboxState).includes(state as SandboxState)) {

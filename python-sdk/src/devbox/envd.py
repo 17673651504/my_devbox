@@ -33,8 +33,6 @@ class Envd:
 
 
 class AsyncEnvd:
-    """Asynchronous counterpart of :class:`Envd`."""
-
     def __init__(self, transport: Callable[[], Awaitable[AsyncTransport]]) -> None:
         self._transport = transport
 

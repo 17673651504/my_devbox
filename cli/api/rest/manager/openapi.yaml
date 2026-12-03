@@ -248,7 +248,7 @@ components:
               required: [enabled]
               properties:
                 enabled: {type: boolean}
-        autoPauseMemory: {type: boolean, enum: [true], description: Only full memory snapshots are supported.}
+        autoPauseMemory: {type: boolean, default: true, description: "The snapshot kind taken when the sandbox auto-pauses on timeout. false persists only the filesystem and cannot be combined with autoResume."}
         allow_internet_access: {type: boolean, enum: [true]}
         network:
           type: object
@@ -259,7 +259,8 @@ components:
       type: object
       properties:
         timeout: {type: integer, format: int32, minimum: 10, maximum: 86400}
-        memory: {type: boolean, enum: [true]}
+        memory: {type: boolean, default: true, description: "false persists only the filesystem: resume cold-boots from disk and running processes are lost."}
+        mode: {type: string, enum: [full, filesystem], description: "Pause only; the snapshot kind. filesystem equals memory=false; a filesystem snapshot cannot be auto-resumed."}
         resume: {type: boolean, default: true, description: Connect only; false refuses to wake a paused sandbox.}
     Sandbox:
       type: object

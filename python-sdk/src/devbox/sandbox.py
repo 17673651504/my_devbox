@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any, Literal
 
@@ -27,6 +28,7 @@ from .models import (
     SandboxConnection,
     SandboxInfo,
     SandboxLifecycle,
+    SandboxMetrics,
     SandboxState,
 )
 from .pty import AsyncPty, Pty
@@ -62,6 +64,7 @@ class Sandboxes:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        auto_pause_memory: bool | None = None,
     ) -> Sandbox:
         """Create a sandbox from a template; the handle carries fresh envd credentials."""
         payload = self._transport.request(
@@ -75,6 +78,7 @@ class Sandboxes:
                 build_id,
                 lifecycle,
                 network,
+                auto_pause_memory,
             ),
         )
         info, connection = _sandbox_payload(payload)
@@ -160,6 +164,7 @@ class AsyncSandboxes:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        auto_pause_memory: bool | None = None,
     ) -> AsyncSandbox:
         """Create a sandbox from a template; the handle carries fresh envd credentials."""
         payload = await self._transport.request(
@@ -173,6 +178,7 @@ class AsyncSandboxes:
                 build_id,
                 lifecycle,
                 network,
+                auto_pause_memory,
             ),
         )
         info, connection = _sandbox_payload(payload)
@@ -313,6 +319,7 @@ class Sandbox:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        auto_pause_memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -343,6 +350,7 @@ class Sandbox:
                 build_id=build_id,
                 lifecycle=lifecycle,
                 network=network,
+                auto_pause_memory=auto_pause_memory,
             )
         except BaseException:
             transport.close()
@@ -389,6 +397,24 @@ class Sandbox:
             _mapping(self._control.request("GET", f"/sandboxes/{_id(self.sandbox_id)}"))
         )
         return self._info
+
+    def get_metrics(
+        self,
+        *,
+        start: int | datetime | None = None,
+        end: int | datetime | None = None,
+    ) -> tuple[SandboxMetrics, ...]:
+        """Return the historical metrics series collected every 5 seconds.
+
+        Both bounds are optional (Unix seconds or :class:`datetime`), aligned
+        with e2b; omitting them returns the full collected series.
+        """
+        payload = self._control.request(
+            "GET",
+            f"/sandboxes/{_id(self.sandbox_id)}/metrics",
+            params=_metric_params(start, end),
+        )
+        return tuple(SandboxMetrics.from_wire(item) for item in _items(payload))
 
     def is_running(self) -> bool:
         """Return whether the Manager reports the sandbox as running."""
@@ -477,6 +503,7 @@ class Sandbox:
                 verify=gateway_verify_tls(),
                 response_hook=self._handle_refreshed_connect_token,
             )
+            self._gateway.error_probe = self._gateway.check_sandbox_health
         return self._gateway
 
     def _refresh_connection_if_needed(self) -> None:
@@ -612,6 +639,7 @@ class AsyncSandbox:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        auto_pause_memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -642,6 +670,7 @@ class AsyncSandbox:
                 build_id=build_id,
                 lifecycle=lifecycle,
                 network=network,
+                auto_pause_memory=auto_pause_memory,
             )
         except BaseException:
             await transport.close()
@@ -688,6 +717,24 @@ class AsyncSandbox:
             _mapping(await self._control.request("GET", f"/sandboxes/{_id(self.sandbox_id)}"))
         )
         return self._info
+
+    async def get_metrics(
+        self,
+        *,
+        start: int | datetime | None = None,
+        end: int | datetime | None = None,
+    ) -> tuple[SandboxMetrics, ...]:
+        """Return the historical metrics series collected every 5 seconds.
+
+        Both bounds are optional (Unix seconds or :class:`datetime`), aligned
+        with e2b; omitting them returns the full collected series.
+        """
+        payload = await self._control.request(
+            "GET",
+            f"/sandboxes/{_id(self.sandbox_id)}/metrics",
+            params=_metric_params(start, end),
+        )
+        return tuple(SandboxMetrics.from_wire(item) for item in _items(payload))
 
     async def is_running(self) -> bool:
         """Return whether the Manager reports the sandbox as running."""
@@ -774,6 +821,7 @@ class AsyncSandbox:
                 verify=gateway_verify_tls(),
                 response_hook=self._handle_refreshed_connect_token,
             )
+            self._gateway.error_probe = self._gateway.check_sandbox_health
         return self._gateway
 
     async def _refresh_connection_if_needed(self) -> None:
@@ -886,6 +934,7 @@ def _create_body(
     build_id: str | None,
     lifecycle: SandboxLifecycle | None,
     network: Mapping[str, bool] | None = None,
+    auto_pause_memory: bool | None = None,
 ) -> dict[str, object]:
     if not template.strip():
         raise ValueError("template must not be blank")
@@ -895,6 +944,12 @@ def _create_body(
         "metadata": dict(metadata or {}),
         "envVars": dict(envs or {}),
     }
+    if auto_pause_memory is not None:
+        # Aligned with e2b: false persists only the filesystem and cannot be
+        # combined with autoResume.
+        if auto_pause_memory is False and lifecycle is not None and lifecycle.auto_resume:
+            raise ValueError("auto_pause_memory=False cannot be combined with auto_resume")
+        body["autoPauseMemory"] = auto_pause_memory
     if build_id:
         body["buildID"] = build_id
     if lifecycle is not None:
@@ -923,14 +978,21 @@ def _create_body(
     return body
 
 
-def _pause_body(memory: bool | None, mode: str | None) -> dict[str, bool] | None:
-    if memory is False or mode == "filesystem":
-        raise ValueError("Only full memory snapshots are supported")
-    if memory is not None and not isinstance(memory, bool):
-        raise ValueError("memory must be a boolean")
-    if mode is not None and mode != "full":
-        raise ValueError("mode must be full")
-    return {"memory": True} if memory is not None or mode is not None else None
+def _pause_body(
+    memory: bool | None, mode: Literal["full", "filesystem"] | None
+) -> dict[str, object] | None:
+    # Aligned with e2b: mode="filesystem" (or memory=False) persists only the
+    # filesystem; resume cold-boots from disk and running processes are lost.
+    if mode is not None and mode not in ("full", "filesystem"):
+        raise ValueError("mode must be 'full' or 'filesystem'")
+    if memory is False and mode == "full":
+        raise ValueError("memory=False requires mode='filesystem'")
+    body: dict[str, object] = {}
+    if memory is not None:
+        body["memory"] = memory
+    if mode is not None:
+        body["mode"] = mode
+    return body or None
 
 
 def _sandbox_payload(value: object) -> tuple[SandboxInfo, SandboxConnection]:
@@ -990,6 +1052,23 @@ def _mapping(value: object) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise ProtocolError("DevBox returned an invalid object response")
     return value
+
+
+def _metric_params(start: int | datetime | None, end: int | datetime | None) -> dict[str, int]:
+    params: dict[str, int] = {}
+    if start is not None:
+        params["start"] = _metric_timestamp(start)
+    if end is not None:
+        params["end"] = _metric_timestamp(end)
+    return params
+
+
+def _metric_timestamp(value: int | datetime) -> int:
+    if isinstance(value, int):
+        return value
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return int(value.timestamp())
 
 
 def _checked_timeout(timeout: int) -> int:

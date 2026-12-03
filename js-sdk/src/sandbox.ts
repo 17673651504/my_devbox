@@ -9,7 +9,7 @@ import { Envd } from './envd.js';
 import { ConflictError, NotFoundError, ProtocolError } from './errors.js';
 import { Filesystem } from './filesystem.js';
 import { Git } from './git.js';
-import { Transport } from './internal/transport.js';
+import { checkSandboxHealth, Transport } from './internal/transport.js';
 import {
   checkedTimeout,
   identifier,
@@ -21,10 +21,12 @@ import {
 import {
   type Page,
   parseConnection,
+  parseMetrics,
   parseSandboxInfo,
   type SandboxConnection,
   type SandboxInfo,
   type SandboxLifecycle,
+  type SandboxMetrics,
   SandboxState,
 } from './models.js';
 import { Pty } from './pty.js';
@@ -40,10 +42,17 @@ export interface CreateSandboxOptions {
   buildId?: string;
   lifecycle?: SandboxLifecycle;
   network?: { allowPublicTraffic?: boolean };
+  /** Aligned with e2b: the snapshot kind taken when the sandbox auto-pauses
+   * on timeout. false persists only the filesystem (resume cold-boots) and
+   * cannot be combined with lifecycle.autoResume. */
+  autoPauseMemory?: boolean;
 }
 
 export interface ConnectSandboxOptions {
   timeout?: number;
+  /** Aligned with e2b: false cold-boots from the filesystem snapshot instead
+   * of restoring the memory snapshot; running processes are lost. */
+  memory?: boolean;
 }
 
 export interface PauseSandboxOptions {
@@ -236,6 +245,7 @@ export class Sandbox {
     try {
       return await new Sandboxes(transport, contextFrom(config, true)).connect(sandboxId, {
         timeout: options.timeout,
+        memory: options.memory,
       });
     } catch (error) {
       await transport.close();
@@ -264,6 +274,28 @@ export class Sandbox {
       objectValue(await this.#control.request('GET', `/sandboxes/${identifier(this.sandboxId)}`)),
     );
     return this.#info;
+  }
+
+  /** Returns the historical metrics series collected every 5 seconds.
+   *
+   * Both bounds are optional (Unix seconds or Date), aligned with e2b;
+   * omitting them returns the full collected series. */
+  async getMetrics(
+    options: { start?: number | Date; end?: number | Date } = {},
+  ): Promise<SandboxMetrics[]> {
+    const params: Record<string, number> = {};
+    if (options.start !== undefined) {
+      params.start = metricsTimestamp(options.start);
+    }
+    if (options.end !== undefined) {
+      params.end = metricsTimestamp(options.end);
+    }
+    const payload = await this.#control.request(
+      'GET',
+      `/sandboxes/${identifier(this.sandboxId)}/metrics`,
+      Object.keys(params).length > 0 ? { params } : {},
+    );
+    return objectItems(payload).map(parseMetrics);
   }
 
   /** Reports whether the sandbox is running; false when it no longer exists. */
@@ -298,19 +330,26 @@ export class Sandbox {
   /** Save memory and disk. Paused sandbox records do not expire in Manager. */
   async pause(options: PauseSandboxOptions = {}): Promise<void> {
     this.#ensureUsable();
-    if (options.memory === false || options.mode === 'filesystem') {
-      throw new RangeError('Only full memory snapshots are supported');
+    // Aligned with e2b: memory=false (or mode='filesystem') persists only the
+    // filesystem; the sandbox cold-boots from disk on resume.
+    if (options.mode !== undefined && options.mode !== 'full' && options.mode !== 'filesystem') {
+      throw new RangeError('mode must be full or filesystem');
     }
-    if (options.memory !== undefined && typeof options.memory !== 'boolean') {
-      throw new TypeError('memory must be a boolean');
+    if (options.memory === false && options.mode === 'full') {
+      throw new RangeError("memory=false requires mode='filesystem'");
     }
-    if (options.mode !== undefined && options.mode !== 'full') {
-      throw new RangeError('mode must be full');
+    const body: WireObject = {};
+    if (options.memory !== undefined) {
+      body.memory = options.memory;
     }
-    await this.#control.request('POST', `/sandboxes/${identifier(this.sandboxId)}/pause`, {
-      json:
-        options.memory !== undefined || options.mode !== undefined ? { memory: true } : undefined,
-    });
+    if (options.mode !== undefined) {
+      body.mode = options.mode;
+    }
+    await this.#control.request(
+      'POST',
+      `/sandboxes/${identifier(this.sandboxId)}/pause`,
+      Object.keys(body).length > 0 ? { json: body } : {},
+    );
     this.#info = { ...this.#info, state: SandboxState.Paused };
     await this.#closeGateway();
   }
@@ -318,12 +357,14 @@ export class Sandbox {
   /** Resume this sandbox and replace the handle's previous connect token. */
   async resume(options: ConnectSandboxOptions = {}): Promise<this> {
     this.#ensureUsable();
+    const body: WireObject = { timeout: checkedTimeout(options.timeout ?? 300) };
+    if (options.memory !== undefined) {
+      body.memory = options.memory;
+    }
     const payload = await this.#control.request(
       'POST',
       `/sandboxes/${identifier(this.sandboxId)}/resume`,
-      {
-        json: { timeout: checkedTimeout(options.timeout ?? 300) },
-      },
+      { json: body },
     );
     const [info, connection] = sandboxPayload(payload);
     await this.#closeGateway();
@@ -416,6 +457,7 @@ export class Sandbox {
         timeoutMs: this.#context.requestTimeoutMs,
         dispatcher: this.#context.dispatcher,
         onResponse: (headers) => this.#handleRefreshedConnectToken(headers),
+        errorProbe: () => checkSandboxHealth(this.#gateway as Transport),
       });
     }
     return this.#gateway;
@@ -535,6 +577,14 @@ function createBody(template: string, options: CreateSandboxOptions): WireObject
   if (options.buildId) {
     body.buildID = options.buildId;
   }
+  if (options.autoPauseMemory !== undefined) {
+    // Aligned with e2b: false persists only the filesystem and cannot be
+    // combined with autoResume.
+    if (options.autoPauseMemory === false && options.lifecycle?.autoResume) {
+      throw new RangeError('autoPauseMemory=false cannot be combined with lifecycle.autoResume');
+    }
+    body.autoPauseMemory = options.autoPauseMemory;
+  }
   if (options.network !== undefined) {
     const network = options.network;
     if (!network || typeof network !== 'object' || Array.isArray(network)) {
@@ -583,6 +633,20 @@ function responseInteger(value: string, field: string): number {
     throw new ProtocolError(`DevBox response header is not an integer: ${field}`);
   }
   return parsed;
+}
+
+function metricsTimestamp(value: number | Date): number {
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    if (!Number.isFinite(ms)) {
+      throw new TypeError('metrics timestamp is an invalid Date');
+    }
+    return Math.floor(ms / 1000);
+  }
+  if (!Number.isFinite(value)) {
+    throw new TypeError('metrics timestamp must be a number or Date');
+  }
+  return Math.floor(value);
 }
 
 export { contextFrom, controlTransport };

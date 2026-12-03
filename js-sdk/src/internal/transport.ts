@@ -126,6 +126,27 @@ export class ConnectStream implements AsyncIterable<WireObject> {
   }
 }
 
+/**
+ * Internal data-plane health probe, aligned with e2b's module-private
+ * `checkSandboxHealth`: true on 2xx; false on 502 (the gateway reports the
+ * sandbox gone); undefined for any other unexpected status; rejects on
+ * transport failures (5s probe timeout).
+ */
+export async function checkSandboxHealth(
+  transport: Pick<Transport, 'requestRaw'>,
+): Promise<boolean | undefined> {
+  const response = await transport.requestRaw('GET', '/health', {
+    signal: AbortSignal.timeout(5_000),
+  });
+  if (response.status === GATEWAY_SANDBOX_GONE_STATUS) {
+    return false;
+  }
+  if (response.ok) {
+    return true;
+  }
+  return undefined;
+}
+
 export class Transport {
   readonly #baseUrl: string;
   readonly #headers: Record<string, string>;
@@ -133,6 +154,7 @@ export class Transport {
   readonly #dispatcher: Dispatcher;
   readonly #ownsDispatcher: boolean;
   readonly #onResponse?: (headers: FetchResponse['headers']) => void;
+  readonly #errorProbe?: () => Promise<boolean | undefined>;
   readonly #streams = new Set<ConnectStream>();
 
   constructor(
@@ -142,6 +164,10 @@ export class Transport {
       timeoutMs?: number;
       dispatcher?: Dispatcher;
       onResponse?: (headers: FetchResponse['headers']) => void;
+      /** Data-plane error classifier, aligned with e2b's checkHealth injection:
+       * invoked after connection-level failures to distinguish a gone sandbox
+       * from a transient network issue. Only wired on data-plane transports. */
+      errorProbe?: () => Promise<boolean | undefined>;
     } = {},
   ) {
     this.#baseUrl = baseUrl.replace(/\/$/, '');
@@ -150,6 +176,7 @@ export class Transport {
     this.#dispatcher = options.dispatcher ?? new Agent();
     this.#ownsDispatcher = !options.dispatcher;
     this.#onResponse = options.onResponse;
+    this.#errorProbe = options.errorProbe;
   }
 
   async request<T = unknown>(
@@ -301,6 +328,42 @@ export class Transport {
           await sleep(RETRY_DELAYS_MS[attempt] ?? 0);
           continue;
         }
+        if (
+          this.#errorProbe &&
+          (isConnectionError(error) ||
+            (error instanceof DevBoxError && error.statusCode === GATEWAY_SANDBOX_GONE_STATUS))
+        ) {
+          // e2b-aligned classification: on an ambiguous data-plane failure
+          // (connection refused / proxy 502) probe /health once to tell a gone
+          // sandbox apart from a transient network issue.
+          const classifiedError = error instanceof Error ? error : new Error(String(error));
+          const detail =
+            classifiedError.cause instanceof Error
+              ? classifiedError.cause.message
+              : classifiedError.message;
+          let verdict: boolean | undefined;
+          try {
+            verdict = await this.#errorProbe();
+          } catch (probeError) {
+            const probeDetail =
+              probeError instanceof Error ? probeError.message : String(probeError);
+            throw new Error(`${detail} - the health probe also failed (${probeDetail})`, {
+              cause: classifiedError,
+            });
+          }
+          if (verdict === false) {
+            throw new Error(
+              `${detail} - the health probe reports the sandbox is gone; recreate or resume it`,
+              { cause: classifiedError },
+            );
+          }
+          if (verdict === true) {
+            throw new Error(
+              `${detail} - the health probe reports the sandbox is alive (likely a transient envd/proxy issue)`,
+              { cause: classifiedError },
+            );
+          }
+        }
         throw mapTransportError(error);
       }
     }
@@ -318,6 +381,9 @@ export class Transport {
 }
 
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
+/** Status the gateway answers when the sandbox behind it is gone (killed, paused or expired). */
+const GATEWAY_SANDBOX_GONE_STATUS = 502;
 
 export class ConnectDecoder {
   #buffer: Uint8Array<ArrayBufferLike> = new Uint8Array();

@@ -284,10 +284,12 @@ def test_create_uses_manager_contract() -> None:
 
 @pytest.mark.parametrize("public", [True, False])
 def test_create_network_and_full_pause(public: bool) -> None:
+    pauses: list[object] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         if request.url.path.endswith("/pause"):
-            assert body == {"memory": True}
+            pauses.append(body)
             return httpx.Response(204)
         assert body["network"] == {"allowPublicTraffic": public}
         return httpx.Response(201, json=connection_response())
@@ -295,8 +297,8 @@ def test_create_network_and_full_pause(public: bool) -> None:
     with client(handler) as api:
         sandbox = api.sandboxes.create(network={"allow_public_traffic": public})
         sandbox.pause(mode="full")
-        with pytest.raises(ValueError, match="full memory"):
-            sandbox.pause(memory=False)
+        sandbox.pause(memory=False)
+    assert pauses == [{"mode": "full"}, {"memory": False}]
 
 
 def test_create_serializes_auto_resume_lifecycle() -> None:
