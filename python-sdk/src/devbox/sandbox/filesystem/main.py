@@ -18,9 +18,9 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
-from ._transport import AsyncTransport, SyncTransport
-from .errors import NotFoundError, ProtocolError
-from .models import FileInfo, FileWatchEvent
+from ...api.client._transport import AsyncTransport, SyncTransport
+from ...errors import NotFoundError, ProtocolError
+from ...models import FileInfo, FileWatchEvent
 
 SyncTransportProvider = Callable[[], SyncTransport]
 AsyncTransportProvider = Callable[[], Awaitable[AsyncTransport]]

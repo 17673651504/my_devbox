@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from devbox import ConfigurationError
-from devbox.config import ConnectionConfig
+from devbox.connection_config import ConnectionConfig
 
 
 def test_api_key_can_be_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:

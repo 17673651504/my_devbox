@@ -6,8 +6,8 @@ import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from .commands import AsyncCommands, Commands
-from .models import CommandResult
+from ..models import CommandResult
+from .commands.main import AsyncCommands, Commands
 
 
 @dataclass(frozen=True, slots=True)

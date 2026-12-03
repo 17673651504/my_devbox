@@ -3,7 +3,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { Envd } from '../src/envd.js';
+import { Envd } from '../src/envd/api.js';
 import { Transport } from '../src/internal/transport.js';
 import { mockAgent } from './helpers.js';
 

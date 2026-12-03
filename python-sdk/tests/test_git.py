@@ -4,9 +4,9 @@ from collections.abc import Iterator, Mapping
 from typing import Any, cast
 
 from devbox import GitCredentials
-from devbox._transport import SyncTransport
-from devbox.commands import Commands
-from devbox.git import Git
+from devbox.api.client._transport import SyncTransport
+from devbox.sandbox.commands.main import Commands
+from devbox.sandbox.git import Git
 
 
 class GitTransport:

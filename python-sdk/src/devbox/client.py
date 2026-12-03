@@ -10,8 +10,8 @@ from types import TracebackType
 
 import httpx
 
-from ._transport import AsyncTransport, SyncTransport
-from .config import ConnectionConfig
+from .api.client._transport import AsyncTransport, SyncTransport
+from .connection_config import ConnectionConfig
 from .sandbox import AsyncSandboxes, Sandboxes
 from .templates import AsyncTemplates, Templates
 

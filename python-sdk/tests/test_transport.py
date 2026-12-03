@@ -6,10 +6,10 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-import devbox._transport as transport_module
+import devbox.api.client._transport as transport_module
 from devbox import ProtocolError, ServiceUnavailableError
-from devbox._transport import AsyncTransport, SyncTransport
-from devbox.config import gateway_verify_tls
+from devbox.api.client._transport import AsyncTransport, SyncTransport
+from devbox.connection_config import gateway_verify_tls
 
 
 @pytest.mark.parametrize("value", ["true", "1", "yes", "on", " TRUE "])

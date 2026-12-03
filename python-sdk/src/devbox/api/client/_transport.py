@@ -17,6 +17,7 @@ from typing import Any
 
 import httpx
 
+
 from ._version import __version__
 from .errors import (
     ProtocolError,
@@ -25,6 +26,7 @@ from .errors import (
     raise_for_response,
     transport_error,
 )
+:python-sdk/src/devbox/api/client/_transport.py
 
 _CONNECT_RETRY_DELAYS = (0.1, 0.2)
 # Health-probe timeout (error-classification base, aligned with e2b's 5s).

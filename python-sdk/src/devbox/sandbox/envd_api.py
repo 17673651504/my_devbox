@@ -6,9 +6,9 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 
-from ._transport import AsyncTransport, SyncTransport
-from .errors import ProtocolError
-from .models import EnvdHealth, EnvdMetrics
+from ..api.client._transport import AsyncTransport, SyncTransport
+from ..errors import ProtocolError
+from ..models import EnvdHealth, EnvdMetrics
 
 
 class Envd:

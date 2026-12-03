@@ -2,14 +2,15 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
+
 import type { Dispatcher } from 'undici';
-import { Commands } from './commands.js';
-import { type ConnectionConfig, type DevBoxOptions, resolveConfig } from './config.js';
-import { Envd } from './envd.js';
-import { ConflictError, NotFoundError, ProtocolError } from './errors.js';
-import { Filesystem } from './filesystem.js';
-import { Git } from './git.js';
-import { checkSandboxHealth, Transport } from './internal/transport.js';
+import { Commands } from './commands/index.js';
+import { type ConnectionConfig, type DevBoxOptions, resolveConfig } from '../connectionConfig.js';
+import { Envd } from '../envd/api.js';
+import { ConflictError, NotFoundError, ProtocolError } from '../errors.js';
+import { Filesystem } from './filesystem/index.js';
+import { Git } from './git/index.js';
+import { checkSandboxHealth, Transport } from '../internal/transport.js';
 import {
   checkedTimeout,
   identifier,
@@ -18,7 +19,7 @@ import {
   objectValue,
   resolveIdempotencyKey,
   type WireObject,
-} from './internal/wire.js';
+} from '../internal/wire.js';
 import {
   type Page,
   parseConnection,
@@ -28,13 +29,34 @@ import {
   type SandboxInfo,
   type SandboxLifecycle,
   type SandboxMetrics,
+:js-sdk/src/sandbox/index.ts
   SandboxState,
-} from './models.js';
-import { Pty } from './pty.js';
+} from '../models.js';
+import { Commands } from './commands/index.js';
+import { Pty } from './commands/pty.js';
+import { Filesystem } from './filesystem/index.js';
+import { Git } from './git/index.js';
+import {
+  type ConnectSandboxOptions,
+  type CreateSandboxOptions,
+  contextFrom,
+  controlTransport,
+  gatewayHeaders,
+  gatewayUrl,
+  type SandboxContext,
+  Sandboxes,
+  sandboxPayload,
+  tokenNeedsRefresh,
+} from './sandboxApi.js';
+
+export type { SandboxContext };
+
+import { type DevBoxOptions, resolveConfig } from '../connectionConfig.js';
 
 const TOKEN_REFRESH_WINDOW_SECONDS = 300;
 const CONNECT_TOKEN_REFRESHED_HEADER = 'X-Devbox-Connect-Token-Refreshed';
 const CONNECT_TOKEN_EXPIRATION_HEADER = 'X-Devbox-Connect-Token-Expiration';
+
 
 export interface CreateSandboxOptions {
   /** Sent as the Idempotency-Key header on create; response retries reuse it
@@ -60,10 +82,12 @@ export interface ConnectSandboxOptions {
   memory?: boolean;
 }
 
+:js-sdk/src/sandbox/index.ts
 export interface PauseSandboxOptions {
   memory?: boolean;
   mode?: 'full' | 'filesystem';
 }
+
 
 export interface ListSandboxesOptions {
   template?: string;
@@ -171,6 +195,7 @@ export class Sandboxes {
  * Handle of a single sandbox: cached info, connection credentials and the
  * data-plane namespaces; created by {@link Sandboxes} or the static shortcuts.
  */
+:js-sdk/src/sandbox/index.ts
 export class Sandbox {
   readonly commands: Commands;
   readonly files: Filesystem;
@@ -530,15 +555,12 @@ export class Sandbox {
   }
 }
 
-function gatewayUrl(connection: SandboxConnection, configuredUrl?: string): string {
-  if (!configuredUrl) {
-    return connection.domain;
-  }
-  if (configuredUrl.includes('{tunnel_id}') && !connection.tunnelId) {
-    throw new ProtocolError('sandbox response does not provide a tunnel ID');
-  }
-  return configuredUrl.replaceAll('{tunnel_id}', connection.tunnelId).replaceAll('{port}', '49983');
-}
+export type {
+  ConnectSandboxOptions,
+  CreateSandboxOptions,
+  ListSandboxesOptions,
+} from './sandboxApi.js';
+
 
 function gatewayHeaders(connection: SandboxConnection): Record<string, string> {
   if (!connection.connectToken || /[^A-Za-z0-9._-]/.test(connection.connectToken)) {
@@ -657,3 +679,4 @@ function metricsTimestamp(value: number | Date): number {
 }
 
 export { contextFrom, controlTransport };
+:js-sdk/src/sandbox/index.ts

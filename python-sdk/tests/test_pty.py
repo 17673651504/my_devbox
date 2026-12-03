@@ -8,9 +8,9 @@ from typing import Any
 import httpx
 
 from devbox import CommandHandle
-from devbox._transport import SyncTransport
-from devbox.commands import Commands
-from devbox.pty import Pty
+from devbox.api.client._transport import SyncTransport
+from devbox.sandbox.commands.main import Commands
+from devbox.sandbox.commands.pty import Pty
 
 
 def test_pty_reconnect_returns_interactive_handle() -> None:

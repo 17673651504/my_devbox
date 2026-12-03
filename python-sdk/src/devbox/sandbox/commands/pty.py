@@ -8,14 +8,14 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 
-from ._transport import AsyncTransport, SyncTransport
-from .commands import (
+from ...api.client._transport import AsyncTransport, SyncTransport
+from ...models import PtySize
+from .main import (
     AsyncCommandHandle,
     AsyncCommands,
     CommandHandle,
     Commands,
 )
-from .models import PtySize
 
 
 class Pty:
