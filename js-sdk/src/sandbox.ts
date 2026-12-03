@@ -16,6 +16,7 @@ import {
   numberValue,
   objectItems,
   objectValue,
+  resolveIdempotencyKey,
   type WireObject,
 } from './internal/wire.js';
 import {
@@ -36,6 +37,10 @@ const CONNECT_TOKEN_REFRESHED_HEADER = 'X-Devbox-Connect-Token-Refreshed';
 const CONNECT_TOKEN_EXPIRATION_HEADER = 'X-Devbox-Connect-Token-Expiration';
 
 export interface CreateSandboxOptions {
+  /** Sent as the Idempotency-Key header on create; response retries reuse it
+   * so the server replays the original sandbox instead of a duplicate.
+   * 1-255 lowercase letters, digits or hyphens (e.g. a lowercase UUID). */
+  idempotencyKey?: string;
   timeout?: number;
   envs?: Readonly<Record<string, string>>;
   metadata?: Readonly<Record<string, string>>;
@@ -93,8 +98,10 @@ export class Sandboxes {
 
   /** Creates a sandbox from a template (default "default") with a live envd connection. */
   async create(template = 'default', options: CreateSandboxOptions = {}): Promise<Sandbox> {
+    const key = resolveIdempotencyKey(options.idempotencyKey);
     const payload = await this.#transport.request('POST', '/sandboxes', {
       json: createBody(template, options),
+      headers: key === undefined ? undefined : { 'Idempotency-Key': key },
     });
     const [info, connection] = sandboxPayload(payload);
     return Sandbox.fromConnection(this.#transport, info, connection, this.#context);

@@ -100,6 +100,24 @@ export function stringRecord(value: unknown): Record<string, string> {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, String(item)]));
 }
 
+const IDEMPOTENCY_KEY_PATTERN = /^[a-z0-9-]{1,255}$/;
+
+/**
+ * Validates a caller-provided `Idempotency-Key`: 1-255 lowercase ASCII
+ * letters, digits or hyphens (e.g. a lowercase UUID).
+ */
+export function resolveIdempotencyKey(key: string | undefined): string | undefined {
+  if (key === undefined) {
+    return undefined;
+  }
+  if (!IDEMPOTENCY_KEY_PATTERN.test(key)) {
+    throw new TypeError(
+      'Invalid idempotencyKey: expected 1-255 lowercase letters, digits or hyphens.',
+    );
+  }
+  return key;
+}
+
 /**
  * Sandbox identifiers are opaque 1-128 character tokens of [A-Za-z0-9_-];
  * the whitelist keeps "." / ".." out of request paths.

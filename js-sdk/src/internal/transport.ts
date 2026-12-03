@@ -21,7 +21,37 @@ import { VERSION } from '../version.js';
 import { objectValue, optionalString, type WireObject } from './wire.js';
 
 const RETRY_DELAYS_MS = [100, 200] as const;
+// Statuses retried when the response carries no ``Should-Retry`` header
+// (e.g. errors from a load balancer in front of the service).
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+const MAX_RETRY_AFTER_SECONDS = 2_147_483;
 type FetchResponse = Awaited<ReturnType<typeof fetch>>;
+
+/**
+ * Delay before retrying a failed response, or undefined when it must not be
+ * retried. A present ``Should-Retry`` header is authoritative, including an
+ * explicit ``false``; without it only 429/502/503/504 are retried.
+ * ``Retry-After`` seconds win over the backoff table.
+ */
+function responseRetryDelay(response: FetchResponse, attempt: number): number | undefined {
+  const shouldRetry = response.headers.get('Should-Retry');
+  if (shouldRetry === null) {
+    if (!RETRYABLE_STATUSES.has(response.status)) {
+      return undefined;
+    }
+  } else if (shouldRetry.trim().toLowerCase() !== 'true') {
+    return undefined;
+  }
+
+  const retryAfter = response.headers.get('Retry-After');
+  if (retryAfter !== null && /^\d+$/.test(retryAfter.trim())) {
+    const seconds = Number(retryAfter.trim());
+    if (Number.isSafeInteger(seconds) && seconds <= MAX_RETRY_AFTER_SECONDS) {
+      return seconds * 1000;
+    }
+  }
+  return RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+}
 
 export type QueryValue = string | number | boolean | null | undefined;
 export type Query = Record<string, QueryValue>;
@@ -321,7 +351,26 @@ export class Transport {
           ...(body instanceof ReadableStream ? { duplex: 'half' as const } : {}),
         });
         this.#onResponse?.(response.headers);
-        await validateResponse(response);
+        try {
+          await validateResponse(response);
+        } catch (error) {
+          // Server-driven retries: a ``Should-Retry: true`` response (e.g. a
+          // 409 idempotency_in_progress on sandbox create) and 429/502/503/504
+          // without the header are retried with the server's Retry-After or
+          // the backoff table. The failed body is released before sleeping.
+          const delay = responseRetryDelay(response, attempt);
+          if (
+            replayable &&
+            delay !== undefined &&
+            attempt < RETRY_DELAYS_MS.length &&
+            !mergedSignal.aborted
+          ) {
+            void response.body?.cancel().catch(() => {});
+            await sleep(delay);
+            continue;
+          }
+          throw error;
+        }
         return response;
       } catch (error) {
         if (replayable && isConnectionError(error) && attempt < RETRY_DELAYS_MS.length) {
