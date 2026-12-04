@@ -57,7 +57,6 @@ type SandboxMessages struct {
 	InvalidMetadata         Message
 	InvalidEnv              Message
 	AutoResumeRequires      Message
-	AutoPauseMemoryConflict Message
 	InvalidOnTimeout        Message
 	MissingDomain           Message
 	MissingConnectToken     Message
@@ -84,8 +83,6 @@ type SandboxMessages struct {
 	FlagKillMetadata        Message
 	PauseShort              Message
 	Paused                  Message
-	FlagPauseMemory         Message
-	FlagPauseMode           Message
 	ResumeShort             Message
 	Resumed                 Message
 	ConnectShort            Message
@@ -103,9 +100,7 @@ type SandboxMessages struct {
 	FlagTimeout             Message
 	FlagNewTimeout          Message
 	FlagTimeoutKeep         Message
-	FlagMemory              Message
 	InvalidTimeout          Message
-	InvalidPauseMode        Message
 	FlagMetadata            Message
 	FlagMetadataFilter      Message
 	FlagTemplateFilter      Message
@@ -114,7 +109,6 @@ type SandboxMessages struct {
 	FlagEnvSession          Message
 	FlagBuildID             Message
 	FlagOnTimeout           Message
-	FlagAutoPauseMemory     Message
 	FlagAutoResume          Message
 	FlagNetworkPublic       Message
 	FlagDetach              Message

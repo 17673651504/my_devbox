@@ -43,12 +43,17 @@ export interface CreateSandboxOptions {
   network?: { allowPublicTraffic?: boolean };
 }
 
+/** Snapshot restore behavior, aligned with e2b: 'restore' (default) resumes the
+ * memory snapshot; 'reboot' cold-boots from the filesystem snapshot and loses
+ * running processes. */
+export type OnResume = 'restore' | 'reboot';
+
 export interface ConnectSandboxOptions {
   timeout?: number;
+  onResume?: OnResume;
 }
 
 export interface PauseSandboxOptions {
-  memory?: boolean;
   mode?: 'full' | 'filesystem';
 }
 
@@ -94,14 +99,13 @@ export class Sandboxes {
     return Sandbox.fromConnection(this.#transport, info, connection, this.#context);
   }
 
-  /** Connects to an existing sandbox (auto-resuming it when paused) with fresh credentials. */
+  /** Connects to an existing sandbox (auto-resuming it when paused) with fresh credentials.
+   * `onResume: 'reboot'` cold-boots from the filesystem snapshot (wire `memory: false`). */
   async connect(sandboxId: string, options: ConnectSandboxOptions = {}): Promise<Sandbox> {
     const payload = await this.#transport.request(
       'POST',
       `/sandboxes/${identifier(sandboxId)}/connect`,
-      {
-        json: { timeout: checkedTimeout(options.timeout ?? 300) },
-      },
+      { json: connectBody(options) },
     );
     const [info, connection] = sandboxPayload(payload);
     return Sandbox.fromConnection(this.#transport, info, connection, this.#context);
@@ -204,6 +208,32 @@ export function sandboxPayload(value: unknown): [SandboxInfo, SandboxConnection]
   const payload = objectValue(value);
   const info = parseSandboxInfo(payload);
   return [info, parseConnection(payload, info.sandboxId)];
+}
+
+/** Wire body for /connect and /resume, aligned with e2b: 'restore' (default)
+ * omits `memory` so the memory snapshot is restored; 'reboot' sends
+ * `memory: false` for a cold boot from the filesystem snapshot. */
+export function connectBody(options: ConnectSandboxOptions): WireObject {
+  if (
+    options.onResume !== undefined &&
+    options.onResume !== 'restore' &&
+    options.onResume !== 'reboot'
+  ) {
+    throw new RangeError("onResume must be 'restore' or 'reboot'");
+  }
+  return {
+    timeout: checkedTimeout(options.timeout ?? 300),
+    ...(options.onResume === 'reboot' ? { memory: false } : {}),
+  };
+}
+
+/** Wire body for /pause, aligned with e2b: 'full' (default) omits the body for
+ * a full memory snapshot; 'filesystem' sends `memory: false`. */
+export function pauseBody(options: PauseSandboxOptions): WireObject | undefined {
+  if (options.mode !== undefined && options.mode !== 'full' && options.mode !== 'filesystem') {
+    throw new RangeError("mode must be 'full' or 'filesystem'");
+  }
+  return options.mode === 'filesystem' ? { memory: false } : undefined;
 }
 
 function controlTransport(config: ConnectionConfig): Transport {

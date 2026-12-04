@@ -88,12 +88,19 @@ class Sandboxes:
             owns_sandbox=True,
         )
 
-    def connect(self, sandbox_id: str, *, timeout: int = 300) -> Sandbox:
-        """Fetch Gateway credentials, resuming a paused sandbox when needed."""
+    def connect(
+        self,
+        sandbox_id: str,
+        *,
+        timeout: int = 300,
+        on_resume: Literal["restore", "reboot"] | None = None,
+    ) -> Sandbox:
+        """Fetch Gateway credentials, resuming a paused sandbox when needed.
+        ``on_resume='reboot'`` cold-boots from the filesystem snapshot."""
         payload = self._transport.request(
             "POST",
             f"/sandboxes/{_id(sandbox_id)}/connect",
-            json_body={"timeout": _checked_timeout(timeout)},
+            json_body=_connect_body(timeout, on_resume),
         )
         info, connection = _sandbox_payload(payload)
         from devbox.sandbox_sync.main import Sandbox
@@ -196,12 +203,19 @@ class AsyncSandboxes:
             owns_sandbox=True,
         )
 
-    async def connect(self, sandbox_id: str, *, timeout: int = 300) -> AsyncSandbox:
-        """Fetch Gateway credentials, resuming a paused sandbox when needed."""
+    async def connect(
+        self,
+        sandbox_id: str,
+        *,
+        timeout: int = 300,
+        on_resume: Literal["restore", "reboot"] | None = None,
+    ) -> AsyncSandbox:
+        """Fetch Gateway credentials, resuming a paused sandbox when needed.
+        ``on_resume='reboot'`` cold-boots from the filesystem snapshot."""
         payload = await self._transport.request(
             "POST",
             f"/sandboxes/{_id(sandbox_id)}/connect",
-            json_body={"timeout": _checked_timeout(timeout)},
+            json_body=_connect_body(timeout, on_resume),
         )
         info, connection = _sandbox_payload(payload)
         from devbox.sandbox_async.main import AsyncSandbox
@@ -335,14 +349,24 @@ def _create_body(
     return body
 
 
-def _pause_body(memory: bool | None, mode: str | None) -> dict[str, bool] | None:
-    if memory is False or mode == "filesystem":
-        raise ValueError("Only full memory snapshots are supported")
-    if memory is not None and not isinstance(memory, bool):
-        raise ValueError("memory must be a boolean")
-    if mode is not None and mode != "full":
-        raise ValueError("mode must be full")
-    return {"memory": True} if memory is not None or mode is not None else None
+def _pause_body(mode: str | None) -> dict[str, bool] | None:
+    """Wire body for /pause, aligned with e2b: ``mode`` 'full' (default) omits
+    the body for a full memory snapshot; 'filesystem' sends ``memory: false``."""
+    if mode not in (None, "full", "filesystem"):
+        raise ValueError("mode must be 'full' or 'filesystem'")
+    return {"memory": False} if mode == "filesystem" else None
+
+
+def _connect_body(timeout: int, on_resume: str | None) -> dict[str, object]:
+    """Wire body for /connect and /resume, aligned with e2b: ``on_resume``
+    'restore' (default) omits ``memory`` so the memory snapshot is restored;
+    'reboot' sends ``memory: false`` for a cold boot from the filesystem."""
+    if on_resume not in (None, "restore", "reboot"):
+        raise ValueError("on_resume must be 'restore' or 'reboot'")
+    body: dict[str, object] = {"timeout": _checked_timeout(timeout)}
+    if on_resume == "reboot":
+        body["memory"] = False
+    return body
 
 
 def _sandbox_payload(value: object) -> tuple[SandboxInfo, SandboxConnection]:

@@ -85,7 +85,7 @@ describe('sandboxes', () => {
     pool
       .intercept({ path: '/sandboxes/sbx-1/pause', method: 'POST' })
       .reply(({ body }) => {
-        pauses.push(JSON.parse(String(body)));
+        pauses.push(body ? JSON.parse(String(body)) : undefined);
         return { statusCode: 204 };
       })
       .persist();
@@ -99,14 +99,43 @@ describe('sandboxes', () => {
         network: { allowPublicTraffic: publicTraffic },
       });
       await sandbox.pause({ mode: 'full' });
-      expect(pauses).toEqual([{ memory: true }]);
+      expect(pauses).toEqual([undefined]);
       await expect(sandbox.pause({ mode: 'invalid' as unknown as 'full' })).rejects.toThrow(
-        'mode must be',
+        "mode must be 'full' or 'filesystem'",
       );
-      await expect(sandbox.pause({ memory: false })).rejects.toThrow(
-        'Only full memory snapshots are supported',
+      await sandbox.pause({ mode: 'filesystem' });
+      expect(pauses).toEqual([undefined, { memory: false }]);
+      agent.assertNoPendingInterceptors();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('sends wire memory flags for cold boots and validates onResume', async () => {
+    agent = mockAgent();
+    const manager = agent.get('https://manager.example.test');
+    manager.intercept({ path: '/sandboxes/sbx-1/connect', method: 'POST' }).reply(({ body }) => {
+      expect(JSON.parse(String(body))).toEqual({ timeout: 300, memory: false });
+      return { statusCode: 201, data: sandboxResponse };
+    });
+    manager.intercept({ path: '/sandboxes/sbx-1/resume', method: 'POST' }).reply(({ body }) => {
+      expect(JSON.parse(String(body))).toEqual({ timeout: 300, memory: false });
+      return { statusCode: 201, data: { ...sandboxResponse, connectToken: 'new-token' } };
+    });
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    try {
+      const sandbox = await client.sandboxes.connect('sbx-1', { onResume: 'reboot' });
+      await sandbox.resume({ onResume: 'reboot' });
+      await expect(
+        client.sandboxes.connect('sbx-1', { onResume: 'invalid' as unknown as 'reboot' }),
+      ).rejects.toThrow("onResume must be 'restore' or 'reboot'");
+      await expect(sandbox.resume({ onResume: 'invalid' as unknown as 'reboot' })).rejects.toThrow(
+        "onResume must be 'restore' or 'reboot'",
       );
-      await expect(sandbox.pause({ mode: 'filesystem' })).rejects.toThrow(RangeError);
       agent.assertNoPendingInterceptors();
     } finally {
       await client.close();

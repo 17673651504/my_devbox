@@ -24,6 +24,7 @@ from ..sandbox.sandbox_api import (
     _CONNECT_TOKEN_REFRESHED_HEADER,
     Sandboxes,
     _checked_timeout,
+    _connect_body,
     _gateway_headers,
     _gateway_url,
     _id,
@@ -163,6 +164,7 @@ class Sandbox:
         sandbox_id: str,
         *,
         timeout: int = 300,
+        on_resume: Literal["restore", "reboot"] | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -170,7 +172,8 @@ class Sandbox:
         headers: Mapping[str, str] | None = None,
         connect_timeout: float | None = None,
     ) -> Sandbox:
-        """Fetch Gateway credentials; this does not itself open a data connection."""
+        """Fetch Gateway credentials; this does not itself open a data connection.
+        ``on_resume='reboot'`` cold-boots from the filesystem snapshot."""
         config, transport = _sync_control(
             api_key,
             api_url,
@@ -185,7 +188,7 @@ class Sandbox:
                 config.request_timeout,
                 gateway_url=config.gateway_url,
                 owns_control=True,
-            ).connect(sandbox_id, timeout=timeout)
+            ).connect(sandbox_id, timeout=timeout, on_resume=on_resume)
         except BaseException:
             transport.close()
             raise
@@ -222,24 +225,30 @@ class Sandbox:
             json_body={"duration": _checked_timeout(duration)},
         )
 
-    def pause(
-        self, *, memory: bool | None = None, mode: Literal["full", "filesystem"] | None = None
-    ) -> None:
+    def pause(self, *, mode: Literal["full", "filesystem"] | None = None) -> None:
         """Save memory and disk, then close local runtime connections. Context
         manager exit still deletes it; use ``close()`` to keep it resumable.
+        ``mode='filesystem'`` persists only the filesystem (``memory: false``);
+        resuming it cold-boots and loses running processes.
         """
         self._control.request(
-            "POST", f"/sandboxes/{_id(self.sandbox_id)}/pause", json_body=_pause_body(memory, mode)
+            "POST", f"/sandboxes/{_id(self.sandbox_id)}/pause", json_body=_pause_body(mode)
         )
         self._info = replace(self._info, state=SandboxState.PAUSED)
         self._close_gateway()
 
-    def resume(self, *, timeout: int = 300) -> Sandbox:
-        """Resume a paused sandbox and replace this handle's previous connect token."""
+    def resume(
+        self,
+        *,
+        timeout: int = 300,
+        on_resume: Literal["restore", "reboot"] | None = None,
+    ) -> Sandbox:
+        """Resume a paused sandbox and replace this handle's previous connect token.
+        ``on_resume='reboot'`` cold-boots from the filesystem snapshot."""
         payload = self._control.request(
             "POST",
             f"/sandboxes/{_id(self.sandbox_id)}/resume",
-            json_body={"timeout": _checked_timeout(timeout)},
+            json_body=_connect_body(timeout, on_resume),
         )
         info, connection = _sandbox_payload(payload)
         self._close_gateway()

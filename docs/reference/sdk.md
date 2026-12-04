@@ -64,7 +64,7 @@ const page = await client.sandboxes.list({ template: "default", limit: 1000 });
 
 示例与行为说明见[快速入门](../index.md#创建并使用沙箱)和[生命周期](../guide/lifecycle.md)。
 
-完整快照暂停支持 Python `sandbox.pause(mode="full")`、`sandbox.pause(memory=True)`，JS `sandbox.pause({ mode: "full" })`、`sandbox.pause({ memory: true })`；与无参数暂停等价。`memory=false`、`mode="filesystem"` 明确报错。
+暂停默认完整内存快照，Python `sandbox.pause(mode="full")` / JS `sandbox.pause({ mode: "full" })` 与无参数暂停等价；`mode="filesystem"` 只存文件系统（恢复时冷启动，丢失运行中的进程）。恢复默认还原内存快照；Python `resume(on_resume="reboot")` / `connect(id, on_resume="reboot")`、JS `resume({ onResume: "reboot" })` / `connect(id, { onResume: "reboot" })` 冷启动恢复。
 
 ## 模板
 
