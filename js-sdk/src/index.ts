@@ -46,6 +46,7 @@ export {
   type ConnectSandboxOptions,
   type CreateSandboxOptions,
   type ListSandboxesOptions,
+  type OnResume,
   type PauseSandboxOptions,
   Sandbox,
 } from './sandbox/index.js';

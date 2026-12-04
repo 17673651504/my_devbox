@@ -19,12 +19,14 @@ import { Filesystem } from './filesystem/index.js';
 import { Git } from './git/index.js';
 import {
   type ConnectSandboxOptions,
+  connectBody,
   type CreateSandboxOptions,
   contextFrom,
   controlTransport,
   gatewayHeaders,
   gatewayUrl,
   type PauseSandboxOptions,
+  pauseBody,
   type SandboxContext,
   Sandboxes,
   sandboxPayload,
@@ -120,6 +122,7 @@ export class Sandbox {
     try {
       return await new Sandboxes(transport, contextFrom(config, true)).connect(sandboxId, {
         timeout: options.timeout,
+        onResume: options.onResume,
       });
     } catch (error) {
       await transport.close();
@@ -197,35 +200,27 @@ export class Sandbox {
     });
   }
 
-  /** Save memory and disk. Paused sandbox records do not expire in Manager. */
+  /** Save memory and disk. Paused sandbox records do not expire in Manager.
+   * `mode: 'filesystem'` persists only the filesystem (wire `memory: false`);
+   * resuming it cold-boots and loses running processes. */
   async pause(options: PauseSandboxOptions = {}): Promise<void> {
     this.#ensureUsable();
-    if (options.memory === false || options.mode === 'filesystem') {
-      throw new RangeError('Only full memory snapshots are supported');
-    }
-    if (options.memory !== undefined && typeof options.memory !== 'boolean') {
-      throw new TypeError('memory must be a boolean');
-    }
-    if (options.mode !== undefined && options.mode !== 'full') {
-      throw new RangeError('mode must be full');
-    }
     await this.#control.request('POST', `/sandboxes/${identifier(this.sandboxId)}/pause`, {
-      json:
-        options.memory !== undefined || options.mode !== undefined ? { memory: true } : undefined,
+      json: pauseBody(options),
     });
     this.#info = { ...this.#info, state: SandboxState.Paused };
     await this.#closeGateway();
   }
 
-  /** Resume this sandbox and replace the handle's previous connect token. */
+  /** Resume this sandbox and replace the handle's previous connect token.
+   * `onResume: 'reboot'` cold-boots from the filesystem snapshot (wire
+   * `memory: false`); the default restores the memory snapshot. */
   async resume(options: ConnectSandboxOptions = {}): Promise<this> {
     this.#ensureUsable();
     const payload = await this.#control.request(
       'POST',
       `/sandboxes/${identifier(this.sandboxId)}/resume`,
-      {
-        json: { timeout: checkedTimeout(options.timeout ?? 300) },
-      },
+      { json: connectBody(options) },
     );
     const [info, connection] = sandboxPayload(payload);
     await this.#closeGateway();
@@ -394,6 +389,7 @@ export type {
   ConnectSandboxOptions,
   CreateSandboxOptions,
   ListSandboxesOptions,
+  OnResume,
 } from './sandboxApi.js';
 
 export { Sandboxes };
