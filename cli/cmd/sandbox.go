@@ -452,7 +452,7 @@ func runSandboxPause(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.PauseSandbox(cmd.Context(), args[0]); err != nil {
+	if err := c.PauseSandbox(cmd.Context(), args[0], nil); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.Paused)+"\n", args[0])
