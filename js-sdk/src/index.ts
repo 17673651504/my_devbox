@@ -19,13 +19,7 @@ export {
   ServiceUnavailableError,
   ValidationError,
 } from './errors.js';
-<<<<<<< HEAD
-export type { ListFilesOptions, WriteFileOptions } from './filesystem.js';
-export type { GitCredentials, GitNetworkOptions } from './git.js';
 export type { EnvdHealth, EnvdMetrics, OomKill, SandboxMetrics } from './models.js';
-=======
-export type { EnvdHealth, EnvdMetrics, OomKill } from './models.js';
->>>>>>> origin/dev
 export {
   type CommandResult,
   type FileInfo,

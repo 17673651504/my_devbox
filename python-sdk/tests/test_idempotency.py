@@ -2,7 +2,6 @@
 Should-Retry/409 idempotency_in_progress retry protocol (e2b-aligned)."""
 
 from typing import Any
-from unittest.mock import patch
 
 import httpx
 import pytest
@@ -68,7 +67,7 @@ class TestCreateWithKey:
         seen: dict[str, str] = {}
 
         def handler(request: httpx.Request) -> httpx.Response:
-            seen["present"] = "Idempotency-Key" in request.headers and "yes" or "no"
+            seen["present"] = ("Idempotency-Key" in request.headers and "yes") or "no"
             return httpx.Response(201, json=_sandbox_response())
 
         with _transport(handler) as transport:

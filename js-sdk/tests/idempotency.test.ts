@@ -8,9 +8,9 @@
 import { Buffer } from 'node:buffer';
 import type { MockAgent } from 'undici';
 import { afterEach, describe, expect, it } from 'vitest';
-import { identifier, resolveIdempotencyKey } from '../src/internal/wire.js';
 import { Transport } from '../src/internal/transport.js';
-import { Sandboxes } from '../src/sandbox.js';
+import { identifier, resolveIdempotencyKey } from '../src/internal/wire.js';
+import { Sandboxes } from '../src/sandbox/index.js';
 import { connectBody, mockAgent, sandboxResponse } from './helpers.js';
 
 const BASE = 'https://manager.example.test';
@@ -46,7 +46,9 @@ describe('idempotent sandbox create', () => {
       .get(BASE)
       .intercept({ path: '/sandboxes', method: 'POST' })
       .reply((request) => {
-        seenKey = ((request.headers as Record<string, string>)['Idempotency-Key'] ?? (request.headers as Record<string, string>)['idempotency-key']);
+        seenKey =
+          (request.headers as Record<string, string>)['Idempotency-Key'] ??
+          (request.headers as Record<string, string>)['idempotency-key'];
         return {
           statusCode: 201,
           data: sbPayload(),
@@ -54,7 +56,7 @@ describe('idempotent sandbox create', () => {
         };
       });
     const sandboxes = new Sandboxes(new Transport(BASE, { dispatcher: agent }), {
-      timeoutMs: 30_000,
+      requestTimeoutMs: 30_000,
     });
     const uuid = '3f2b9c1e-7a4d-4e8b-9c0a-1d2e3f4a5b6c';
     await sandboxes.create('default', { idempotencyKey: uuid });
@@ -76,7 +78,7 @@ describe('idempotent sandbox create', () => {
         };
       });
     const sandboxes = new Sandboxes(new Transport(BASE, { dispatcher: agent }), {
-      timeoutMs: 30_000,
+      requestTimeoutMs: 30_000,
     });
     await sandboxes.create('default');
     expect(sawHeader).toBe(false);
@@ -98,7 +100,11 @@ describe('idempotent sandbox create', () => {
               message: 'A create with this Idempotency-Key is in progress',
             }),
             responseOptions: {
-              headers: { 'Content-Type': 'application/json', 'Should-Retry': 'true', 'Retry-After': '0' },
+              headers: {
+                'Content-Type': 'application/json',
+                'Should-Retry': 'true',
+                'Retry-After': '0',
+              },
             },
           };
         }
@@ -107,9 +113,10 @@ describe('idempotent sandbox create', () => {
           data: sbPayload(),
           responseOptions: { headers: { 'Content-Type': 'application/json' } },
         };
-      }).times(2);
+      })
+      .times(2);
     const sandboxes = new Sandboxes(new Transport(BASE, { dispatcher: agent }), {
-      timeoutMs: 30_000,
+      requestTimeoutMs: 30_000,
     });
     const sandbox = await sandboxes.create('default', {
       idempotencyKey: '3f2b9c1e-7a4d-4e8b-9c0a-1d2e3f4a5b6c',
@@ -129,15 +136,17 @@ describe('idempotent sandbox create', () => {
         return {
           statusCode: 409,
           data: JSON.stringify({ error: 'conflict', message: 'plain conflict' }),
-          responseOptions: { headers: { 'Content-Type': 'application/json', 'Should-Retry': 'false' } },
+          responseOptions: {
+            headers: { 'Content-Type': 'application/json', 'Should-Retry': 'false' },
+          },
         };
       });
     const sandboxes = new Sandboxes(new Transport(BASE, { dispatcher: agent }), {
-      timeoutMs: 30_000,
+      requestTimeoutMs: 30_000,
     });
-    await expect(
-      sandboxes.create('default', { idempotencyKey: 'abc-123' }),
-    ).rejects.toBeInstanceOf(Object);
+    await expect(sandboxes.create('default', { idempotencyKey: 'abc-123' })).rejects.toBeInstanceOf(
+      Object,
+    );
     expect(attempts).toBe(1);
   });
 });

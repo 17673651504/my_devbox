@@ -78,7 +78,7 @@ describe('Transport', () => {
       .reply(
         429,
         { error: { code: 'rate_limited', message: 'slow down', target: 'request' } },
-        { headers: { 'Retry-After': '2', 'X-Request-Id': 'req-1' } },
+        { headers: { 'Retry-After': '2', 'X-Request-Id': 'req-1', 'Should-Retry': 'false' } },
       );
     const transport = new Transport('https://manager.example.test', { dispatcher: agent });
 

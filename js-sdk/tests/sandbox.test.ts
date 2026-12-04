@@ -99,14 +99,14 @@ describe('sandboxes', () => {
         network: { allowPublicTraffic: publicTraffic },
       });
       await sandbox.pause({ mode: 'full' });
-      await sandbox.pause({ memory: false });
-      expect(pauses).toEqual([{ mode: 'full' }, { memory: false }]);
+      expect(pauses).toEqual([{ memory: true }]);
       await expect(sandbox.pause({ mode: 'invalid' as unknown as 'full' })).rejects.toThrow(
         'mode must be',
       );
-      await expect(sandbox.pause({ memory: false, mode: 'full' })).rejects.toThrow(
-        "memory=false requires mode='filesystem'",
+      await expect(sandbox.pause({ memory: false })).rejects.toThrow(
+        'Only full memory snapshots are supported',
       );
+      await expect(sandbox.pause({ mode: 'filesystem' })).rejects.toThrow(RangeError);
       agent.assertNoPendingInterceptors();
     } finally {
       await client.close();

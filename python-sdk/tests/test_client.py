@@ -300,8 +300,7 @@ def test_create_network_and_full_pause(public: bool) -> None:
     with client(handler) as api:
         sandbox = api.sandboxes.create(network={"allow_public_traffic": public})
         sandbox.pause(mode="full")
-        sandbox.pause(memory=False)
-    assert pauses == [{"mode": "full"}, {"memory": False}]
+    assert pauses == [{"memory": True}]
 
 
 def test_create_serializes_auto_resume_lifecycle() -> None:

@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 import devbox.api.client._transport as transport_module
-from devbox import ProtocolError, ServiceUnavailableError
+from devbox import NotFoundError, ProtocolError
 from devbox.api.client._transport import AsyncTransport, SyncTransport
 from devbox.connection_config import gateway_verify_tls
 
@@ -116,15 +116,34 @@ def test_retries_connection_establishment_only(monkeypatch: pytest.MonkeyPatch) 
     assert attempts == 3
 
 
-def test_does_not_retry_server_errors() -> None:
+def test_retries_bare_503_fallback() -> None:
+    """A bare 503 without a Should-Retry header is retried once (the
+    load-balancer fallback), matching the e2b-aligned status fallback."""
     attempts = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal attempts
         attempts += 1
-        return httpx.Response(503, json={"message": "unavailable"})
+        if attempts == 1:
+            return httpx.Response(503, json={"message": "unavailable"})
+        return httpx.Response(200, json={"ok": True})
 
-    with _transport(handler) as transport, pytest.raises(ServiceUnavailableError):
+    with _transport(handler) as transport:
+        assert transport.request("GET", "/sandboxes") == {"ok": True}
+
+    assert attempts == 2
+
+
+def test_does_not_retry_404() -> None:
+    """Non-retryable statuses return after the first attempt."""
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(404, json={"message": "missing"})
+
+    with _transport(handler) as transport, pytest.raises(NotFoundError):
         transport.request("GET", "/sandboxes")
 
     assert attempts == 1

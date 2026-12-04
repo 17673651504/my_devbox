@@ -7,7 +7,11 @@ import time
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
-from ..api.client._transport import AsyncTransport, SyncTransport
+from ..api.client._transport import (
+    AsyncTransport,
+    SyncTransport,
+    resolve_idempotency_key,
+)
 from ..connection_config import ConnectionConfig
 from ..errors import ProtocolError
 from ..models import Page, SandboxConnection, SandboxInfo, SandboxLifecycle, SandboxState
@@ -47,8 +51,16 @@ class Sandboxes:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        idempotency_key: str | None = None,
     ) -> Sandbox:
-        """Create a sandbox from a template; the handle carries fresh envd credentials."""
+        """Create a sandbox from a template; the handle carries fresh envd credentials.
+
+        ``idempotency_key`` is sent as the ``Idempotency-Key`` header and reused
+        by response retries: the server replays the original create within 24h
+        for the same key and parameters instead of building a second sandbox.
+        Keys must be 1-255 lowercase ASCII letters, digits or hyphens.
+        """
+        key = resolve_idempotency_key(idempotency_key)
         payload = self._transport.request(
             "POST",
             "/sandboxes",
@@ -61,6 +73,7 @@ class Sandboxes:
                 lifecycle,
                 network,
             ),
+            headers=None if key is None else {"Idempotency-Key": key},
         )
         info, connection = _sandbox_payload(payload)
         from devbox.sandbox_sync.main import Sandbox
@@ -149,8 +162,13 @@ class AsyncSandboxes:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        idempotency_key: str | None = None,
     ) -> AsyncSandbox:
-        """Create a sandbox from a template; the handle carries fresh envd credentials."""
+        """Create a sandbox from a template; the handle carries fresh envd credentials.
+
+        See the sync :meth:`Sandboxes.create` for the idempotency_key semantics.
+        """
+        key = resolve_idempotency_key(idempotency_key)
         payload = await self._transport.request(
             "POST",
             "/sandboxes",
@@ -163,6 +181,7 @@ class AsyncSandboxes:
                 lifecycle,
                 network,
             ),
+            headers=None if key is None else {"Idempotency-Key": key},
         )
         info, connection = _sandbox_payload(payload)
         from devbox.sandbox_async.main import AsyncSandbox

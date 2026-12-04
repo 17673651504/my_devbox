@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import re
 import time
 from collections.abc import (
     AsyncGenerator,
@@ -17,18 +18,20 @@ from typing import Any
 
 import httpx
 
-
-from ._version import __version__
-from .errors import (
+from ..._version import __version__
+from ...errors import (
     ProtocolError,
     ServiceUnavailableError,
     raise_connect_error,
     raise_for_response,
     transport_error,
 )
-:python-sdk/src/devbox/api/client/_transport.py
 
 _CONNECT_RETRY_DELAYS = (0.1, 0.2)
+# Statuses retried when the response carries no Should-Retry header
+# (e.g. errors from a load balancer in front of the service).
+_RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
+_IDEMPOTENCY_KEY_PATTERN = re.compile(r"[a-z0-9-]+")
 # Health-probe timeout (error-classification base, aligned with e2b's 5s).
 HEALTH_PROBE_TIMEOUT_SECONDS = 5.0
 # Total wall-clock budget for the connection-retry loop: without it, three
@@ -47,6 +50,43 @@ def _retry_delay(attempt: int) -> float:
     """Full-jitter backoff capped by the configured delay table."""
     ceiling = _CONNECT_RETRY_DELAYS[min(attempt, len(_CONNECT_RETRY_DELAYS) - 1)]
     return random.uniform(0, ceiling)
+
+
+def resolve_idempotency_key(key: str | None) -> str | None:
+    """Validates a caller-provided ``Idempotency-Key``: 1-255 lowercase
+    ASCII letters, digits or hyphens (e.g. a lowercase UUID)."""
+    if key is None:
+        return None
+    if not isinstance(key, str):
+        raise ValueError(f"Invalid idempotency_key: expected a string, got {type(key).__name__}.")
+    if len(key) < 1 or len(key) > 255:
+        raise ValueError(f"Invalid idempotency_key: expected 1-255 characters, got {len(key)}.")
+    if _IDEMPOTENCY_KEY_PATTERN.fullmatch(key) is None:
+        raise ValueError(
+            "Invalid idempotency_key: only lowercase letters, digits and hyphens are allowed."
+        )
+    return key
+
+
+def _response_retry_delay(response: httpx.Response, attempt: int) -> float | None:
+    """Delay before retrying a failed response, or None when it must not be
+    retried. A present ``Should-Retry`` header is authoritative, including an
+    explicit ``false``; without it only 429/502/503/504 are retried.
+    ``Retry-After`` seconds win over the backoff table."""
+    should_retry = response.headers.get("Should-Retry")
+    if should_retry is None:
+        if response.status_code not in _RETRYABLE_STATUSES:
+            return None
+    elif should_retry.strip().lower() != "true":
+        return None
+
+    raw = response.headers.get("Retry-After")
+    if raw is not None:
+        try:
+            return max(0.0, float(raw.strip()))
+        except ValueError:
+            pass
+    return _retry_delay(attempt)
 
 
 class SyncTransport:
@@ -263,6 +303,16 @@ class SyncTransport:
                 )
                 _reject_redirect(response)
                 if response.is_error:
+                    delay = _response_retry_delay(response, attempt)
+                    if (
+                        replayable
+                        and delay is not None
+                        and attempt < len(_CONNECT_RETRY_DELAYS)
+                        and time.monotonic() - started < _RETRY_BUDGET_SECONDS
+                    ):
+                        response.close()
+                        time.sleep(delay)
+                        continue
                     raise_for_response(response)
                 return response
             except Exception as error:
@@ -518,6 +568,16 @@ class AsyncTransport:
                 )
                 _reject_redirect(response)
                 if response.is_error:
+                    delay = _response_retry_delay(response, attempt)
+                    if (
+                        replayable
+                        and delay is not None
+                        and attempt < len(_CONNECT_RETRY_DELAYS)
+                        and time.monotonic() - started < _RETRY_BUDGET_SECONDS
+                    ):
+                        await response.aclose()
+                        await asyncio.sleep(delay)
+                        continue
                     raise_for_response(response)
                 return response
             except Exception as error:
