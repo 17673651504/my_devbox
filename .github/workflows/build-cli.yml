@@ -11,7 +11,7 @@
 #   otherwise                   → build and package, skip publish.
 #
 # Artifacts: 6 platform tar.gz + checksums.txt + baked install.sh/install.ps1.
-# Targets: GitHub Release and GitCode Release (CloudDeveloperDepartment/devbox).
+# Targets: GitHub Release (17673651504/my_devbox) and GitCode Release (l30082028/my_devbox).
 #
 # Permissions: the workflow is read-only by default; only the `release` job
 # (workflow_dispatch) escalates to contents:write. PR runs never receive
