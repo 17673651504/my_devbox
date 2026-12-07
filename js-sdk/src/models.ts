@@ -4,7 +4,6 @@
 
 import { ProtocolError } from './errors.js';
 import {
-  dateValue,
   numberValue,
   objectValue,
   optionalDate,
@@ -105,12 +104,6 @@ export interface PtySize {
   cols: number;
 }
 
-/** Health info of the sandbox-local envd service. */
-export interface EnvdHealth {
-  envdVersion: string;
-}
-
-/** One guest-kernel OOM kill event. */
 /** One historical metrics sample of a sandbox, as reported by the Manager API. */
 export interface SandboxMetrics {
   timestampUnix: number;
@@ -127,28 +120,6 @@ export interface SandboxMetrics {
   cpuTargetAttempts?: number;
   cpuWritePendingMs?: number;
   envdVersion?: string;
-}
-
-export interface OomKill {
-  seq: number;
-  process: string;
-}
-
-/** CPU, memory and disk usage of the sandbox, as reported by envd. */
-export interface EnvdMetrics {
-  timestamp: Date;
-  cpuCount: number;
-  cpuPossible?: number;
-  cpuTarget?: number;
-  cpuTargetAttempts?: number;
-  cpuWritePendingMs?: number;
-  cpuUsedPct: number;
-  memTotal: number;
-  memUsed: number;
-  memCache: number;
-  diskTotal: number;
-  diskUsed: number;
-  oomKills?: OomKill[];
 }
 
 /** Metadata of a file or directory in the sandbox. */
@@ -317,28 +288,4 @@ export function parseFileInfo(value: WireObject): FileInfo {
     modifiedAt: optionalDate(pickOr(value, undefined, 'modifiedTime', 'modifiedAt', 'modified_at')),
     symlinkTarget: optionalString(pickOr(value, undefined, 'symlinkTarget', 'symlink_target')),
   };
-}
-
-export function parseEnvdMetrics(value: WireObject): EnvdMetrics {
-  const oomKills = value.oom_kills;
-  return {
-    timestamp: dateValue(pick(value, 'ts')),
-    cpuCount: numberValue(pick(value, 'cpu_count')),
-    cpuPossible: optionalNumber(value.cpu_possible),
-    cpuTarget: optionalNumber(value.cpu_target),
-    cpuTargetAttempts: optionalNumber(value.cpu_target_attempts),
-    cpuWritePendingMs: optionalNumber(value.cpu_write_pending_ms),
-    cpuUsedPct: numberValue(pick(value, 'cpu_used_pct')),
-    memTotal: numberValue(pick(value, 'mem_total')),
-    memUsed: numberValue(pick(value, 'mem_used')),
-    memCache: numberValue(pick(value, 'mem_cache')),
-    diskTotal: numberValue(pick(value, 'disk_total')),
-    diskUsed: numberValue(pick(value, 'disk_used')),
-    ...(Array.isArray(oomKills) ? { oomKills: oomKills.map((entry) => parseOomKill(entry)) } : {}),
-  };
-}
-
-export function parseOomKill(value: unknown): OomKill {
-  const entry = objectValue(value, 'EnvD returned an invalid oom kill entry');
-  return { seq: numberValue(pick(entry, 'seq')), process: stringValue(pick(entry, 'process')) };
 }

@@ -61,6 +61,7 @@ export default defineConfig({
           { text: "命令与进程", link: "/reference/sdk#命令与进程" },
           { text: "文件", link: "/reference/sdk#文件" },
           { text: "终端", link: "/reference/sdk#终端" },
+          { text: "历史指标", link: "/reference/sdk#历史指标" },
           { text: "Git", link: "/reference/sdk#git" },
           { text: "配置与异常", link: "/reference/sdk#配置" },
         ],

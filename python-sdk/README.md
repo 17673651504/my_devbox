@@ -5,15 +5,14 @@
 
 ## 使用模型
 
-日常使用只需要记住一个入口和五组能力：
+日常使用只需要记住一个入口和四组能力：
 
 ```text
 Sandbox
 ├── commands    命令与进程
 ├── files       文件系统
 ├── pty         交互式终端
-├── git         Git 操作
-└── envd        运行时信息
+└── git         Git 操作
 ```
 
 推荐从 `Sandbox.create()` 开始。只有需要复用连接管理多个沙箱时，才使用
@@ -81,13 +80,12 @@ with Sandbox.create("default", timeout=300) as sandbox:
 | 对象 | 方法 | 用途 |
 | --- | --- | --- |
 | `client.sandboxes` | `create`、`connect`、`get`、`list` | 批量管理沙箱 |
-| `Sandbox` | `create`、`connect`、`get_info`、`is_running`、`set_timeout`、`refresh`、`pause`、`resume`、`kill`、`close` | 沙箱生命周期 |
+| `Sandbox` | `create`、`connect`、`get_info`、`is_running`、`get_metrics`、`set_timeout`、`refresh`、`pause`、`resume`、`kill`、`close` | 沙箱生命周期与历史指标 |
 | `sandbox.commands` | `run`、`connect`、`list`、`send_stdin`、`close_stdin`、`send_signal` | 命令与进程 |
 | `sandbox.files` | `read`、`write`、`list`、`stat`、`make_dir`、`move`、`remove` | 远端文件操作 |
 | `sandbox.files` | `upload`、`download`、`watch` | 本地传输和目录监听 |
 | `sandbox.pty` | `start`、`connect`、`resize` | 交互式终端 |
 | `sandbox.git` | `clone`、`status`、`checkout`、`add`、`commit`、`pull`、`push`、`set_config` | Git 工作流 |
-| `sandbox.envd` | `get_metrics`、`get_envs`、`health` | EnvD 实时指标、环境变量与健康检查 |
 
 沙箱生命周期、命令和 Git 操作中的 `timeout`、`duration` 均以秒为单位。
 Manager 请求默认等待 150 秒，数据面普通 HTTP 请求默认等待 30 秒；显式设置 `request_timeout` 时，两者都使用指定值。命令执行/重连默认 `timeout=60`，
@@ -177,20 +175,21 @@ print(result.stdout)
 PTY 继承沙箱的语言环境，不强制设置镜像可能未安装的 locale；需要覆盖时通过 `envs` 传入。
 `exit` 结束远端终端进程，`disconnect()` 只断开输出流。`wait()` 已返回退出结果后，句柄不再接受输入。
 
-## EnvD 运行时信息
+## 沙箱历史指标
+
+`sandbox.get_metrics(start, end)` 查询 Manager 归档的历史资源指标（5 秒采样，
+按时间范围自动降采样）：
 
 ```python
-health = sandbox.envd.health()
-metrics = sandbox.envd.get_metrics()
-envs = sandbox.envd.get_envs()
-
-print(health.envd_version, metrics.cpu_used_pct, envs["DEVBOX_ID"])
+metrics = sandbox.get_metrics(start=1760000000)  # int 为 Unix 秒，也接受 datetime
+for point in metrics:
+    print(point.timestamp, point.cpu_used_pct, point.memory_used_bytes)
 ```
 
-`get_metrics()` 返回一次实时采样：CPU 核数与使用率、CPU hotplug 状态、
-内存总量/使用量/缓存、磁盘总量/使用量。
-`get_envs()` 返回 EnvD 当前合并后的环境变量。`health()` 直接探测数据面，成功时返回
-`X-Envd-Version`；这些接口与 Manager 的 `get_info()`/`is_running()` 不同，不会查询管理面状态。
+`start`/`end` 是可选的 `int`（Unix 秒）或 `datetime`（naive 按 UTC 处理）。
+返回按时间升序的 `SandboxMetrics` 元组，无样本时为空元组；除 CPU/内存/磁盘外，
+还包含 CPU hotplug 状态（`cpu_possible`/`cpu_target`）与 `envd_version` 等扩展字段，
+Manager 缺省时为 `None`。实时单点快照不由 SDK 暴露，与 e2b 的公开面保持一致。
 
 ## 管理多个沙箱
 
@@ -246,11 +245,15 @@ Manager 的 `connectToken` 是 Relay 连接凭证，`tokenExpiration` 是其 Uni
 `connect()` 获取 Manager 当前保存的连接信息，不保证每次签发新 Token。SDK 在发起数据面请求前，
 会检查凭证有效期并在需要时向 Manager 更新；不运行后台定时续期，也不延长沙箱生命周期。
 
-数据面使用 EnvD 的 `/process.Process/*`、`/filesystem.Filesystem/*`、`/files`、
-`/metrics`、`/envs` 和 `/health`，
+数据面使用 EnvD 的 `/process.Process/*`、`/filesystem.Filesystem/*` 和 `/files`，
 不使用仅供 Orchestrator 调用的 `/envd/*` 控制接口。
 所有数据面请求（包括流式命令和文件传输）均使用 `Cookie: relay_token=<connectToken>` 鉴权；
 响应包含 `envdAccessToken` 时，请求同时携带 `X-Access-Token` 头。Manager 未返回有效 `connectToken` 时，SDK 拒绝发起数据面请求。
+
+数据面请求失败且无法区分原因（连接失败、不确定型 5xx）时，SDK 会对 envd `/health`
+发一次 5 秒超时的内部探针，把模糊的失败翻译成可决策的错误消息（沙箱已删除或已停止、
+沙箱存活但瞬时故障、探针亦无响应）；探针只追加错误消息，不改变错误类型映射，
+也不掩盖原始错误。管理面请求不触发探针。
 
 SDK 仅重试连接建立失败，不自动重试限流、服务端错误或可能已经到达服务端的写操作。
 
@@ -280,8 +283,8 @@ except DevBoxError as error:
 完整验收按以下顺序执行，结束时删除测试沙箱：
 
 1. 查询模板列表，显示配置并选择具体 build；`DEVBOX_TEST_TEMPLATE` 支持名称、ID 或别名。
-2. 创建、查询、列表、连接、环境变量，以及命令、流式回调、后台进程、stdin、进程重连与终止。
-3. EnvD 数据面健康检查、实时资源指标和运行时环境变量。
+2. 创建、查询、列表、连接，以及命令、流式回调、后台进程、stdin、进程重连与终止；环境变量通过命令核对。
+3. 沙箱历史指标（Manager 归档序列，无样本时为空元组）。
 4. 文件读写、元数据、二进制传输、目录监听、PTY 和本地 Git 工作流。
 5. 验证 `set_timeout` 可延长和缩短，`refresh` 只延长、不缩短。
 6. 手动 pause/resume、通过 Manager connect 恢复，以及超时暂停后直接访问数据面触发 Gateway 自动唤醒。
@@ -293,7 +296,7 @@ python examples/validate_full.py --mode basic
 python examples/validate_full.py --mode lifecycle --rounds 5
 ```
 
-`basic` 验证管理查询、EnvD 运行时信息、命令、文件、PTY 和 Git；`lifecycle` 验证生命周期；
+`basic` 验证管理查询、历史指标、命令、文件、PTY 和 Git；`lifecycle` 验证生命周期；
 `full` 执行全部。同步与异步最小用法见本文前面的示例。
 
 控制台中的 `DO` 表示 SDK 调用，`STREAM`/`EVENT` 展示实时数据，`CHECK` 展示业务核对，

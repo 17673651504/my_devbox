@@ -340,13 +340,9 @@ def validate_lifecycle(client: DevBox, sandbox: Sandbox, validator: Validator) -
 
     def live_upgrade() -> None:
         nonlocal sandbox
-        before = _step(
-            "envd.health() | read the EnvD version before pause",
-            lambda: sandbox.envd.health(),
-        ).envd_version
 
         pause_started = time.monotonic()
-        _step("sandbox.pause() | capture the running EnvD state", sandbox.pause)
+        _step("sandbox.pause() | capture the running state", sandbox.pause)
         pause_elapsed = time.monotonic() - pause_started
         _step("sandbox.close() | resume through a fresh SDK handle", sandbox.close)
 
@@ -358,30 +354,16 @@ def validate_lifecycle(client: DevBox, sandbox: Sandbox, validator: Validator) -
         resume_elapsed = time.monotonic() - resume_started
         sandbox = connected
 
-        after = _step(
-            "envd.health() | read the EnvD version after resume",
-            lambda: sandbox.envd.health(),
-        ).envd_version
-        upgrade_window = time.monotonic() - pause_started
+        recovery_window = time.monotonic() - pause_started
         LOG.info(
-            f"    before={before!r} after={after!r}"
-            f" | pause={pause_elapsed:.3f}s"
+            f"    pause={pause_elapsed:.3f}s"
             f" | resume={resume_elapsed:.3f}s"
-            f" | upgrade_window={upgrade_window:.3f}s"
+            f" | recovery_window={recovery_window:.3f}s"
         )
+        resume_timings["recovered"] = (pause_elapsed, resume_elapsed)
 
-        if _version_key(after) == _version_key(before):
-            LOG.info(
-                "    SKIP live upgrade | target EnvD is not newer; verify normal resume instead"
-            )
-        else:
-            if _version_key(after) < _version_key(before):
-                raise AssertionError(f"EnvD was downgraded: {before!r} -> {after!r}")
-            LOG.info("    CHECK EnvD was upgraded during resume")
-            resume_timings["upgraded"] = (pause_elapsed, resume_elapsed)
-
-        # Whether or not EnvD changed, the same workload and filesystem must
-        # still be usable after the pause/resume cycle.
+        # Whether or not EnvD changed underneath, the same workload and
+        # filesystem must still be usable after the pause/resume cycle.
         persistence(sandbox)
         result = _step(
             "commands.run('printf live-upgrade-probe-ok') | execute a new process",
@@ -416,15 +398,15 @@ def _log_resume_comparison(
     pause_elapsed: float,
     resume_elapsed: float,
 ) -> None:
-    if "upgraded" not in resume_timings:
+    if "recovered" not in resume_timings:
         return
-    upgraded_pause, upgraded_resume = resume_timings["upgraded"]
-    resume_overhead = upgraded_resume - resume_elapsed
-    total_overhead = upgraded_pause + upgraded_resume - pause_elapsed - resume_elapsed
+    recovered_pause, recovered_resume = resume_timings["recovered"]
+    resume_overhead = recovered_resume - resume_elapsed
+    total_overhead = recovered_pause + recovered_resume - pause_elapsed - resume_elapsed
     LOG.info(
-        "    TIMING resume comparison | upgraded"
-        f" pause={upgraded_pause:.3f}s resume={upgraded_resume:.3f}s"
-        f" total={upgraded_pause + upgraded_resume:.3f}s"
+        "    TIMING resume comparison | recovered"
+        f" pause={recovered_pause:.3f}s resume={recovered_resume:.3f}s"
+        f" total={recovered_pause + recovered_resume:.3f}s"
         f" | normal pause={pause_elapsed:.3f}s resume={resume_elapsed:.3f}s"
         f" total={pause_elapsed + resume_elapsed:.3f}s"
         f" | resume overhead={resume_overhead:+.3f}s"
@@ -500,12 +482,12 @@ def validate_sandbox(client: DevBox, sandbox: Sandbox, validator: Validator) -> 
     validator.verify("manager.connect", lambda: _validate_connect(client, sandbox))
     runtime_ready = validator.verify("runtime.ready", lambda: _validate_runtime(sandbox))
     if runtime_ready is None:
-        LOG.info("SKIP EnvD, commands, filesystem, PTY and Git: runtime gateway is unavailable")
+        LOG.info("SKIP history metrics, commands, files, PTY and Git: gateway unavailable")
         return
 
     validator.verify("runtime.environment", lambda: _validate_environment(sandbox))
-    _section("EnvD runtime", "Probe EnvD and collect realtime metrics and runtime environment")
-    validator.verify("runtime.envd", lambda: _validate_envd_runtime(sandbox))
+    _section("Sandbox metrics", "Fetch the Manager-archived historical resource metrics")
+    validator.verify("metrics.history", lambda: _validate_metrics(sandbox))
 
     validate_commands(sandbox, validator)
     validate_filesystem(sandbox, validator)
@@ -606,55 +588,25 @@ def validate_git(sandbox: Sandbox, validator: Validator) -> None:
     )
 
 
-def _validate_envd_runtime(sandbox: Sandbox) -> None:
-    health = _step(
-        "envd.health() | probe the data plane and read the EnvD version", sandbox.envd.health
+def _validate_metrics(sandbox: Sandbox) -> None:
+    series = _step(
+        "sandbox.get_metrics() | fetch the archived historical resource metrics",
+        sandbox.get_metrics,
     )
-    LOG.info(f"    envd_version={health.envd_version!r}")
-    _equal(bool(health.envd_version), True)
-
-    metrics = _step(
-        "envd.get_metrics() | collect one realtime CPU, memory and disk sample",
-        sandbox.envd.get_metrics,
-    )
-    LOG.info(
-        f"    cpu={metrics.cpu_count}x {metrics.cpu_used_pct:.2f}%"
-        f" | hotplug possible={metrics.cpu_possible} target={metrics.cpu_target}"
-        f" attempts={metrics.cpu_target_attempts} pending={metrics.cpu_write_pending_ms}ms"
-        f" | memory={metrics.mem_used}/{metrics.mem_total} bytes"
-        f" | disk={metrics.disk_used}/{metrics.disk_total} bytes"
-    )
-    _equal(metrics.cpu_count > 0, True)
-    _equal(metrics.cpu_possible is not None, True)
-    _equal(metrics.cpu_target is not None, True)
-    _equal(metrics.cpu_target_attempts is not None, True)
-    _equal(metrics.cpu_write_pending_ms is not None, True)
-    if metrics.cpu_possible is not None:
-        _equal(metrics.cpu_possible >= metrics.cpu_count, True)
-    if metrics.cpu_target is not None:
-        _equal(metrics.cpu_target >= 0, True)
-    if metrics.cpu_target_attempts is not None:
-        _equal(metrics.cpu_target_attempts >= 0, True)
-    if metrics.cpu_write_pending_ms is not None:
-        _equal(metrics.cpu_write_pending_ms >= 0, True)
-    _equal(0 <= metrics.cpu_used_pct <= 100, True)
-    _equal(0 <= metrics.mem_used <= metrics.mem_total, True)
-    _equal(0 <= metrics.mem_cache <= metrics.mem_total, True)
-    _equal(0 < metrics.disk_used <= metrics.disk_total, True)
-    age = abs((datetime.now(timezone.utc) - metrics.timestamp).total_seconds())
-    if age > 60:
-        raise AssertionError(f"EnvD metric timestamp is {age:.1f}s away from local clock")
-    kills = metrics.oom_kills
-    LOG.info(f"    oom_kills={'unknown' if kills is None else len(kills)}")
-    for kill in kills or ():
-        _equal(kill.seq >= 0, True)
-        _equal(bool(kill.process), True)
-
-    envs = _step("envd.get_envs() | read the merged runtime environment", sandbox.envd.get_envs)
-    LOG.info(f"    env_keys={sorted(envs)}")
-    _equal(envs.get("DEVBOX_ID"), sandbox.sandbox_id)
-    _equal(envs.get("DEVBOX_TEMPLATE_ID"), sandbox.info.template_id)
-    _equal(envs.get("DEVBOX_SDK_ENV"), "created-731")
+    LOG.info(f"    samples={len(series)}")
+    _equal(isinstance(series, tuple), True)
+    stamps = [point.timestamp_unix for point in series]
+    _equal(stamps, sorted(stamps))
+    for point in series:
+        _equal(point.cpu_count > 0, True)
+        _equal(0 <= point.cpu_used_pct <= 100, True)
+        _equal(0 <= point.memory_used_bytes <= point.memory_total_bytes, True)
+        _equal(0 < point.disk_used_bytes <= point.disk_total_bytes, True)
+    if not series:
+        LOG.info(
+            "    NOTE ClickHouse has no samples for this sandbox yet;"
+            " the empty series still validates the API contract"
+        )
 
 
 def _validate_terminal_result(result: CommandResult) -> None:
@@ -960,14 +912,6 @@ def _equal(actual: object, expected: object) -> None:
 
 def _seconds(started_at: float) -> str:
     return f"{time.monotonic() - started_at:.3f}"
-
-
-def _version_key(version: str) -> tuple[int, int, int]:
-    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", version.strip())
-    if not match:
-        raise AssertionError(f"invalid EnvD semantic version: {version!r}")
-    major, minor, patch = match.groups()
-    return int(major), int(minor), int(patch)
 
 
 if __name__ == "__main__":

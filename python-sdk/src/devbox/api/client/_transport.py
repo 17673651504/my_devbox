@@ -259,16 +259,17 @@ class SyncTransport:
     def check_sandbox_health(self) -> bool | None:
         """Internal: probe envd /health for the data-plane error classifier.
 
-        True on 2xx; False on 502 (gateway reports the sandbox gone); None for
-        any other unexpected response status; raises on transport failures
-        (including the dedicated 5s probe timeout), mirroring e2b's
-        checkSandboxHealth reject semantics.
+        True on 2xx; False on 404 or 502 (the gateway/envd reports the sandbox
+        deleted, stopped or gone); None for any other unexpected response
+        status; raises on transport failures (including the dedicated 5s probe
+        timeout), mirroring e2b's checkSandboxHealth reject semantics. The
+        request bypasses _send, so the probe cannot recurse into itself.
         """
         try:
             response = self._client.get("/health", timeout=HEALTH_PROBE_TIMEOUT_SECONDS)
         except httpx.HTTPError as error:
             raise ServiceUnavailableError(str(error)) from error
-        if response.status_code == httpx.codes.BAD_GATEWAY:
+        if response.status_code in (httpx.codes.NOT_FOUND, httpx.codes.BAD_GATEWAY):
             return False
         if 200 <= response.status_code < 300:
             return True
@@ -325,26 +326,30 @@ class SyncTransport:
                     time.sleep(_retry_delay(attempt))
                     continue
                 mapped = transport_error(error)
-                if mapped is error:
-                    raise
+                # e2b-aligned classification: on an ambiguous data-plane failure
+                # (connection failure, uncertain 5xx) probe /health once. The
+                # probe only appends context to the message; the mapped error
+                # type and its fields stay untouched.
                 if isinstance(mapped, ServiceUnavailableError) and self.error_probe is not None:
                     try:
                         verdict = self.error_probe()
                     except ServiceUnavailableError as probe_error:
-                        mapped = ServiceUnavailableError(
-                            f"{mapped} - the health probe also failed ({probe_error})"
+                        mapped.message = (
+                            f"{mapped.message} - the health probe also failed ({probe_error})"
                         )
                     else:
                         if verdict is False:
-                            mapped = ServiceUnavailableError(
-                                f"{mapped} - the health probe reports the sandbox is gone;"
-                                " recreate or resume it"
+                            mapped.message = (
+                                f"{mapped.message} - the health probe reports the sandbox"
+                                " is gone; recreate or resume it"
                             )
                         elif verdict is True:
-                            mapped = ServiceUnavailableError(
-                                f"{mapped} - the health probe reports the sandbox is alive"
-                                " (likely a transient envd/proxy issue)"
+                            mapped.message = (
+                                f"{mapped.message} - the health probe reports the sandbox"
+                                " is alive (likely a transient envd/proxy issue)"
                             )
+                if mapped is error:
+                    raise
                 raise mapped from error
         raise AssertionError("request retry loop did not return")
 
@@ -533,7 +538,7 @@ class AsyncTransport:
             response = await self._client.get("/health", timeout=HEALTH_PROBE_TIMEOUT_SECONDS)
         except httpx.HTTPError as error:
             raise ServiceUnavailableError(str(error)) from error
-        if response.status_code == httpx.codes.BAD_GATEWAY:
+        if response.status_code in (httpx.codes.NOT_FOUND, httpx.codes.BAD_GATEWAY):
             return False
         if 200 <= response.status_code < 300:
             return True
@@ -590,26 +595,28 @@ class AsyncTransport:
                     await asyncio.sleep(_retry_delay(attempt))
                     continue
                 mapped = transport_error(error)
-                if mapped is error:
-                    raise
+                # e2b-aligned classification, mirroring SyncTransport._send:
+                # probe /health on an ambiguous failure and only append context.
                 if isinstance(mapped, ServiceUnavailableError) and self.error_probe is not None:
                     try:
                         verdict = await self.error_probe()
                     except ServiceUnavailableError as probe_error:
-                        mapped = ServiceUnavailableError(
-                            f"{mapped} - the health probe also failed ({probe_error})"
+                        mapped.message = (
+                            f"{mapped.message} - the health probe also failed ({probe_error})"
                         )
                     else:
                         if verdict is False:
-                            mapped = ServiceUnavailableError(
-                                f"{mapped} - the health probe reports the sandbox is gone;"
-                                " recreate or resume it"
+                            mapped.message = (
+                                f"{mapped.message} - the health probe reports the sandbox"
+                                " is gone; recreate or resume it"
                             )
                         elif verdict is True:
-                            mapped = ServiceUnavailableError(
-                                f"{mapped} - the health probe reports the sandbox is alive"
-                                " (likely a transient envd/proxy issue)"
+                            mapped.message = (
+                                f"{mapped.message} - the health probe reports the sandbox"
+                                " is alive (likely a transient envd/proxy issue)"
                             )
+                if mapped is error:
+                    raise
                 raise mapped from error
         raise AssertionError("request retry loop did not return")
 

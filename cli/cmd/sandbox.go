@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"time"
@@ -307,7 +308,8 @@ var sandboxMetricsCmd = &cobra.Command{
 }
 
 // metricsPointRow renders one metrics point as a table row.
-// metricsToMB converts bytes to MiB, matching e2b's toMB (integer division).
+// metricsToMB converts bytes to MiB, matching e2b's toMB (float division,
+// no bit shifts: e2b uses /1024/1024 because disk sizes can exceed 2^32).
 func metricsToMB(v int64) float64 {
 	return float64(v) / 1024 / 1024
 }
@@ -320,6 +322,8 @@ func metricsTimestamp(t time.Time) string {
 
 // printMetricLine renders one metrics sample as e2b's single-line pretty
 // format: "[ts]  CPU:  0.2% /  2 Cores | Memory:  58 /  473 MiB | Disk: 1590 / 22064 MiB".
+// MiB rendering mirrors e2b's Number.toFixed(0): math.Round breaks .5 ties
+// upward, matching JS (Go's %.0f alone would round half to even).
 func printMetricLine(w io.Writer, p *manager.SandboxMetricsPoint) {
 	cpuCount := p.CpuCount
 	plural := ""
@@ -330,8 +334,8 @@ func printMetricLine(w io.Writer, p *manager.SandboxMetricsPoint) {
 		metricsTimestamp(p.Timestamp.UTC()),
 		strconv.FormatFloat(float64(p.CpuUsedPct), 'f', -1, 32),
 		cpuCount, plural,
-		metricsToMB(p.MemUsed), metricsToMB(p.MemTotal),
-		metricsToMB(p.DiskUsed), metricsToMB(p.DiskTotal),
+		math.Round(metricsToMB(p.MemUsed)), math.Round(metricsToMB(p.MemTotal)),
+		math.Round(metricsToMB(p.DiskUsed)), math.Round(metricsToMB(p.DiskTotal)),
 	)
 }
 
@@ -390,10 +394,18 @@ func runSandboxMetrics(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	return runSandboxMetricsWithClient(cmd, args[0], c)
+}
+
+// runSandboxMetricsWithClient fetches the historical metrics series and prints
+// one line per sample (aligned with e2b). Aligned with e2b: --follow keeps
+// streaming new samples until the sandbox stops running; each poll resumes
+// from the last seen timestamp.
+func runSandboxMetricsWithClient(cmd *cobra.Command, sandboxID string, c *client.Client) error {
 	if out(cmd) != output.FormatJSON {
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\nMetrics for sandbox %s:\n", args[0])
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\nMetrics for sandbox %s:\n", sandboxID)
 	}
-	points, err := c.GetSandboxMetrics(cmd.Context(), args[0], nil)
+	points, err := c.GetSandboxMetrics(cmd.Context(), sandboxID, nil)
 	if err != nil {
 		return err
 	}
@@ -412,7 +424,7 @@ func runSandboxMetrics(cmd *cobra.Command, args []string) error {
 	}
 	for {
 		time.Sleep(metricsPollInterval)
-		sbx, err := c.GetSandbox(cmd.Context(), args[0])
+		sbx, err := c.GetSandbox(cmd.Context(), sandboxID)
 		if err != nil {
 			return err
 		}
@@ -421,7 +433,7 @@ func runSandboxMetrics(cmd *cobra.Command, args []string) error {
 			return nil
 		}
 		start := last.Unix()
-		points, err := c.GetSandboxMetrics(cmd.Context(), args[0], &manager.GetSandboxMetricsParams{Start: &start})
+		points, err := c.GetSandboxMetrics(cmd.Context(), sandboxID, &manager.GetSandboxMetricsParams{Start: &start})
 		if err != nil {
 			return err
 		}

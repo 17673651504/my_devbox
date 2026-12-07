@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import replace
+from datetime import datetime
 from types import TracebackType
 from typing import TYPE_CHECKING, Literal
 
@@ -13,10 +14,9 @@ import httpx
 from ..api.client._transport import AsyncTransport
 from ..connection_config import gateway_verify_tls
 from ..errors import ConflictError, NotFoundError, ProtocolError
-from ..models import SandboxConnection, SandboxInfo, SandboxLifecycle, SandboxState
+from ..models import SandboxConnection, SandboxInfo, SandboxLifecycle, SandboxMetrics, SandboxState
 from ..sandbox.commands.main import AsyncCommands
 from ..sandbox.commands.pty import AsyncPty
-from ..sandbox.envd_api import AsyncEnvd
 from ..sandbox.filesystem.main import AsyncFilesystem
 from ..sandbox.git import AsyncGit
 from ..sandbox.sandbox_api import (
@@ -30,6 +30,8 @@ from ..sandbox.sandbox_api import (
     _gateway_url,
     _id,
     _mapping,
+    _metrics_params,
+    _metrics_points,
     _pause_body,
     _sandbox_payload,
     _token_needs_refresh,
@@ -46,7 +48,6 @@ class AsyncSandbox:
     files: AsyncFilesystem
     pty: AsyncPty
     git: AsyncGit
-    envd: AsyncEnvd
 
     def __init__(
         self,
@@ -75,7 +76,6 @@ class AsyncSandbox:
         self.files = AsyncFilesystem(self._gateway_transport)
         self.pty = AsyncPty(self.commands, self._gateway_transport)
         self.git = AsyncGit(self.commands)
-        self.envd = AsyncEnvd(self._gateway_transport)
 
     async def __aenter__(self) -> AsyncSandbox:
         return self
@@ -205,6 +205,25 @@ class AsyncSandbox:
             self._info = replace(self._info, state=SandboxState.STOPPED)
             return False
 
+    async def get_metrics(
+        self,
+        *,
+        start: int | datetime | None = None,
+        end: int | datetime | None = None,
+    ) -> tuple[SandboxMetrics, ...]:
+        """Fetch the sandbox's archived resource metrics from the Manager.
+
+        ``start``/``end`` are optional Unix seconds or datetimes (naive ones are
+        UTC); the Manager downsamples by range. Returns the series sorted
+        ascending by sample time; an empty tuple when there are no samples.
+        """
+        payload = await self._control.request(
+            "GET",
+            f"/sandboxes/{_id(self.sandbox_id)}/metrics",
+            params=_metrics_params(start, end),
+        )
+        return _metrics_points(payload)
+
     async def set_timeout(self, timeout: int) -> None:
         """Set the sandbox time-to-live in seconds from now."""
         await self._control.request(
@@ -288,8 +307,17 @@ class AsyncSandbox:
                 timeout=self._request_timeout,
                 verify=gateway_verify_tls(),
                 response_hook=self._handle_refreshed_connect_token,
+                error_probe=self._error_probe,
             )
         return self._gateway
+
+    async def _error_probe(self) -> bool | None:
+        """Data-plane error classifier: probes envd ``/health`` through the
+        live gateway transport. The probe bypasses the retry/classifier path,
+        so it cannot recurse; only this data-plane transport gets one."""
+        if self._gateway is None:
+            return None
+        return await self._gateway.check_sandbox_health()
 
     async def _refresh_connection_if_needed(self) -> None:
         if not _token_needs_refresh(self._connection):

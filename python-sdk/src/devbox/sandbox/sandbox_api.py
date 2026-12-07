@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..api.client._transport import (
@@ -14,7 +15,14 @@ from ..api.client._transport import (
 )
 from ..connection_config import ConnectionConfig
 from ..errors import ProtocolError
-from ..models import Page, SandboxConnection, SandboxInfo, SandboxLifecycle, SandboxState
+from ..models import (
+    Page,
+    SandboxConnection,
+    SandboxInfo,
+    SandboxLifecycle,
+    SandboxMetrics,
+    SandboxState,
+)
 
 if TYPE_CHECKING:
     from ..sandbox_async.main import AsyncSandbox
@@ -426,6 +434,43 @@ def _mapping(value: object) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise ProtocolError("DevBox returned an invalid object response")
     return value
+
+
+def _metrics_params(
+    start: int | datetime | None,
+    end: int | datetime | None,
+) -> dict[str, int]:
+    """Query bounds for ``GET /sandboxes/{id}/metrics`` in Unix seconds."""
+    params: dict[str, int] = {}
+    if start is not None:
+        params["start"] = _metrics_timestamp(start, "start")
+    if end is not None:
+        params["end"] = _metrics_timestamp(end, "end")
+    return params
+
+
+def _metrics_timestamp(value: int | datetime, name: str) -> int:
+    """Normalizes a metrics bound: ``int`` is Unix seconds as-is; a naive
+    ``datetime`` is read as UTC; an aware ``datetime`` converts to Unix seconds."""
+    if isinstance(value, bool):
+        raise ValueError(f"Invalid {name}: expected Unix seconds or datetime, got bool.")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, datetime):
+        aware = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return int(aware.timestamp())
+    raise ValueError(
+        f"Invalid {name}: expected Unix seconds or datetime, got {type(value).__name__}."
+    )
+
+
+def _metrics_points(value: object) -> tuple[SandboxMetrics, ...]:
+    """Parses the metrics series, sorted ascending by sample time; a missing
+    body yields an empty series."""
+    if value is None:
+        return ()
+    points = [SandboxMetrics.from_wire(item) for item in _items(value)]
+    return tuple(sorted(points, key=lambda point: point.timestamp_unix))
 
 
 def _checked_timeout(timeout: int) -> int:

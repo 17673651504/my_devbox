@@ -84,6 +84,37 @@ devbox sandbox info <sandboxID>
 devbox sandbox info <sandboxID> -f json
 ```
 
+## 查看沙箱指标
+
+查看 Manager 归档的沙箱历史资源指标（CPU、内存、磁盘，5 秒采样，按时间范围自动降采样）：
+
+```bash
+devbox sandbox metrics <sandboxID>
+devbox sandbox mt <sandboxID>
+devbox sandbox metrics <sandboxID> --format json
+```
+
+pretty（默认）按单行流式格式输出，时间戳为本地时区，内存与磁盘按 MiB 显示：
+
+```text
+[2026-12-01 20:07:40]  CPU:   0.2% /  2 Cores | Memory:    58 / 473   MiB | Disk:  1590 / 22064 MiB
+```
+
+`--format json` 逐行输出 JSON（JSONL），只包含 E2B 兼容的 8 个字段，`timestamp` 为
+UTC ISO 格式且置首，内存与磁盘保持原始字节：
+
+```text
+{"timestamp":"2026-12-01T12:07:40.000Z","cpuUsedPct":0.2,"cpuCount":2,"memUsed":60817408,"memTotal":495976448,"memCache":1024,"diskUsed":1667235840,"diskTotal":23135780864}
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `-f, --follow` | 持续输出新采样，每 5 秒一轮，直到沙箱停止运行 |
+| `--format` | 输出格式：`pretty`（默认）或 `json` |
+
+不带 `--follow` 时输出全部历史后退出；带 `--follow` 时首轮拉全量，之后从最近一条
+时间戳增量拉取，沙箱停止运行后自动退出。
+
 ## 暂停沙箱
 
 暂停会保存沙箱的内存与磁盘状态：

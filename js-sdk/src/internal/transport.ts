@@ -158,17 +158,30 @@ export class ConnectStream implements AsyncIterable<WireObject> {
 
 /**
  * Internal data-plane health probe, aligned with e2b's module-private
- * `checkSandboxHealth`: true on 2xx; false on 502 (the gateway reports the
- * sandbox gone); undefined for any other unexpected status; rejects on
- * transport failures (5s probe timeout).
+ * `checkSandboxHealth`: true on 2xx; false on 404 or 502 (the gateway/envd
+ * reports the sandbox deleted, stopped or gone); undefined for any other
+ * unexpected status; rejects on transport failures (5s probe timeout), so a
+ * broken probe surfaces as "the health probe also failed".
  */
 export async function checkSandboxHealth(
   transport: Pick<Transport, 'requestRaw'>,
 ): Promise<boolean | undefined> {
-  const response = await transport.requestRaw('GET', '/health', {
-    signal: AbortSignal.timeout(5_000),
-  });
-  if (response.status === GATEWAY_SANDBOX_GONE_STATUS) {
+  let response: Awaited<ReturnType<typeof fetch>>;
+  try {
+    response = await transport.requestRaw('GET', '/health', {
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch (error) {
+    // requestRaw validates and maps non-2xx responses to DevBoxError; recover
+    // the status for classification. Transport failures still reject.
+    if (!(error instanceof DevBoxError)) {
+      throw error;
+    }
+    return error.statusCode === 404 || error.statusCode === GATEWAY_SANDBOX_GONE_STATUS
+      ? false
+      : undefined;
+  }
+  if (response.status === 404 || response.status === GATEWAY_SANDBOX_GONE_STATUS) {
     return false;
   }
   if (response.ok) {
@@ -185,6 +198,9 @@ export class Transport {
   readonly #ownsDispatcher: boolean;
   readonly #onResponse?: (headers: FetchResponse['headers']) => void;
   readonly #errorProbe?: () => Promise<boolean | undefined>;
+  // Recursion guard: the probe's own /health request goes through #send, and
+  // a failing probe must not re-trigger the classifier.
+  #probing = false;
   readonly #streams = new Set<ConnectStream>();
 
   constructor(
@@ -379,38 +395,39 @@ export class Transport {
         }
         if (
           this.#errorProbe &&
+          !this.#probing &&
           (isConnectionError(error) ||
-            (error instanceof DevBoxError && error.statusCode === GATEWAY_SANDBOX_GONE_STATUS))
+            (error instanceof DevBoxError &&
+              typeof error.statusCode === 'number' &&
+              error.statusCode >= 500))
         ) {
           // e2b-aligned classification: on an ambiguous data-plane failure
-          // (connection refused / proxy 502) probe /health once to tell a gone
-          // sandbox apart from a transient network issue.
-          const classifiedError = error instanceof Error ? error : new Error(String(error));
-          const detail =
-            classifiedError.cause instanceof Error
-              ? classifiedError.cause.message
-              : classifiedError.message;
-          let verdict: boolean | undefined;
+          // (connection refused, uncertain 5xx) probe /health once to tell a
+          // gone sandbox apart from a transient network issue.
+          this.#probing = true;
           try {
-            verdict = await this.#errorProbe();
-          } catch (probeError) {
-            const probeDetail =
-              probeError instanceof Error ? probeError.message : String(probeError);
-            throw new Error(`${detail} - the health probe also failed (${probeDetail})`, {
-              cause: classifiedError,
-            });
-          }
-          if (verdict === false) {
-            throw new Error(
-              `${detail} - the health probe reports the sandbox is gone; recreate or resume it`,
-              { cause: classifiedError },
-            );
-          }
-          if (verdict === true) {
-            throw new Error(
-              `${detail} - the health probe reports the sandbox is alive (likely a transient envd/proxy issue)`,
-              { cause: classifiedError },
-            );
+            let verdict: boolean | undefined;
+            try {
+              verdict = await this.#errorProbe();
+            } catch (probeError) {
+              const probeDetail =
+                probeError instanceof Error ? probeError.message : String(probeError);
+              throw this.#classify(`the health probe also failed (${probeDetail})`, error);
+            }
+            if (verdict === false) {
+              throw this.#classify(
+                'the health probe reports the sandbox is gone; recreate or resume it',
+                error,
+              );
+            }
+            if (verdict === true) {
+              throw this.#classify(
+                'the health probe reports the sandbox is alive (likely a transient envd/proxy issue)',
+                error,
+              );
+            }
+          } finally {
+            this.#probing = false;
           }
         }
         throw mapTransportError(error);
@@ -426,6 +443,17 @@ export class Transport {
       }
     }
     return url.toString();
+  }
+
+  /**
+   * Appends the probe verdict to the mapped transport error's message: the
+   * type mapping rules stay untouched (DevBoxError passes through unchanged)
+   * and the cause chain is preserved, so the probe never masks the failure.
+   */
+  #classify(probeLine: string, original: unknown): Error {
+    const mapped = mapTransportError(original);
+    mapped.message = `${mapped.message} - ${probeLine}`;
+    return mapped;
   }
 }
 

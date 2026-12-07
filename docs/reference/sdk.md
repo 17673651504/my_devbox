@@ -27,6 +27,7 @@
 | `client.sandboxes.list()` | `template`、`states`、`metadata`、`started_after` / `startedAfter`、`order`、`limit`、`next_token` / `nextToken` | 返回 `Page<SandboxInfo>`，包含列表和分页信息 |
 | `sandbox.get_info()` / `getInfo()` | 无 | 查询最新 `SandboxInfo`；`sandbox.info` 为本地已获取的信息 |
 | `sandbox.is_running()` / `isRunning()` | 无 | 返回是否处于运行状态；不存在时返回 false |
+| `sandbox.get_metrics()` / `getMetrics()` | `start`、`end` 可选 | 返回归档的历史资源指标序列，见[历史指标](#历史指标) |
 | `sandbox.set_timeout()` / `setTimeout()` | `timeout` | 从现在起重设剩余存活秒数，可延长或缩短 |
 | `sandbox.refresh()` | `duration=300` | 保证至少剩余指定秒数，不缩短现有期限 |
 | `sandbox.pause()` | 无 | 保存状态并暂停，等待完成后返回 |
@@ -138,9 +139,40 @@ Python 回调为 `on_stdout`、`on_stderr`，JS 为 `onStdout`、`onStderr`。�
 
 通过句柄输入、读取输出、发送信号和断开连接。终端输出可能包含 ANSI 控制序列。见[交互式终端](../guide/terminal-and-git.md)。
 
-## 实时指标
+## 历史指标
 
-Python `sandbox.envd.get_metrics()` 或 JS `await sandbox.envd.getMetrics()` 返回一次 CPU、内存和磁盘采样。
+`sandbox.get_metrics()` / `getMetrics()` 查询 Manager 归档的沙箱资源指标（5 秒采样，
+按时间范围自动降采样）。`start`、`end` 为可选的时间下界/上界，缺省时返回全量历史。
+
+| 参数 | 取值 | 说明 |
+| --- | --- | --- |
+| `start` / `end` | Python `int`（Unix 秒）或 `datetime`；JS `number`（Unix 秒）或 `Date` | Python 的 naive `datetime` 按 UTC 处理 |
+| 返回值 | Python `tuple[SandboxMetrics, ...]`；JS `SandboxMetrics[]` | 按时间升序；沙箱无样本时为空 |
+
+`SandboxMetrics` 每个样本包含：`timestamp`（含 `timestamp_unix` / `timestampUnix`）、
+`cpu_count` / `cpuCount`、`cpu_used_pct` / `cpuUsedPct`、`memory_total_bytes` / `memTotal`、
+`memory_used_bytes` / `memUsed`、`memory_cache_bytes` / `memCache`、
+`disk_total_bytes` / `diskTotal`、`disk_used_bytes` / `diskUsed`，以及 CPU hotplug
+状态（`cpu_possible` / `cpuPossible`、`cpu_target` / `cpuTarget`）与
+`envd_version` / `envdVersion` 等扩展字段；Manager 缺省时扩展字段为
+`None` / `undefined`。
+
+::: code-group
+```python [Python]
+metrics = sandbox.get_metrics(start=1760000000)
+for point in metrics:
+    print(point.timestamp, point.cpu_used_pct, point.memory_used_bytes)
+```
+
+```js [JavaScript / TypeScript]
+const metrics = await sandbox.getMetrics({ start: 1760000000 });
+for (const point of metrics) {
+  console.log(point.timestamp, point.cpuUsedPct, point.memUsed);
+}
+```
+:::
+
+沙箱运行期间由 orchestrator 每 5 秒采集一次。实时单点快照不由 SDK 暴露；命令行查看请使用 [`devbox sandbox metrics`](../cli/sandboxes.md#查看沙箱指标)。
 
 ## Git
 

@@ -56,7 +56,7 @@ Skill 封装了以下能力：
 | 远程命令     | CLI / SDK           | 一次性命令、后台进程、交互式终端     |
 | 文件操作     | SDK                 | 读写、上传下载、目录监听             |
 | Git 工作流   | SDK                 | 克隆、提交、推送                     |
-| 运行时诊断   | SDK                 | `envd` 实时指标、环境变量、健康探活  |
+| 资源观测     | CLI / SDK           | `devbox sandbox metrics`（别名 `sbx mt`）、`get_metrics()` / `getMetrics()` 历史资源指标 |
 
 ## 关键约束
 
@@ -107,6 +107,14 @@ export DEVBOX_API_KEY="devbox_xxx"       # JS / Python SDK
 > 用 `tpl-devbox-base` 模板创建一个沙箱，有效期 1 小时，装好依赖后暂停，明天继续用
 
 代理会使用你指定的参数，未指定的使用默认值，不会逐个确认。
+
+### 查看资源占用
+
+> 看看沙箱 sbx-xxx 的 CPU 和内存占用
+
+代理会执行 `devbox sandbox metrics sbx-xxx`（别名 `sbx mt`；`--follow` 持续观察新采样，
+`--format json` 逐行输出 JSON）。数据来自 Manager 归档的历史指标，接口细节见
+[查看沙箱指标](../cli/sandboxes.md#查看沙箱指标)。
 
 ### 嵌入代码
 

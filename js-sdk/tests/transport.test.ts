@@ -5,8 +5,13 @@
 import { ReadableStream } from 'node:stream/web';
 import { type MockAgent, Response } from 'undici';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProtocolError, RateLimitError, RequestTimeoutError } from '../src/errors.js';
-import { ConnectStream, Transport } from '../src/internal/transport.js';
+import {
+  ProtocolError,
+  RateLimitError,
+  RequestTimeoutError,
+  ServiceUnavailableError,
+} from '../src/errors.js';
+import { ConnectStream, checkSandboxHealth, Transport } from '../src/internal/transport.js';
 import { connectBody, connectFrame, mockAgent } from './helpers.js';
 
 describe('Transport', () => {
@@ -140,5 +145,79 @@ describe('Transport', () => {
       events.push(event);
     }
     expect(events).toEqual([{ event: { start: { pid: 7 } } }]);
+  });
+
+  it.each([
+    [404, false],
+    [502, false],
+    [204, true],
+    [403, undefined],
+  ])('health probe classifies status %i as %s', async (status, verdict) => {
+    agent = mockAgent();
+    agent
+      .get('https://runtime.example.test')
+      .intercept({ path: '/health', method: 'GET' })
+      .reply(status, '')
+      .persist();
+    const transport = new Transport('https://runtime.example.test', { dispatcher: agent });
+    await expect(checkSandboxHealth(transport)).resolves.toBe(verdict);
+  });
+
+  it.each(['gone', 'alive'] as const)(
+    'classifies an ambiguous 5xx when the probe reports the sandbox %s',
+    async (verdict) => {
+      agent = mockAgent();
+      const pool = agent.get('https://runtime.example.test');
+      pool.intercept({ path: '/proof', method: 'GET' }).reply(500, { message: 'boom' }).persist();
+      const transport = new Transport('https://runtime.example.test', {
+        dispatcher: agent,
+        errorProbe: async () => verdict === 'alive',
+      });
+      const error = (await transport
+        .request('GET', '/proof')
+        .catch((value) => value)) as ServiceUnavailableError;
+      expect(error).toBeInstanceOf(ServiceUnavailableError);
+      expect(error).toMatchObject({ statusCode: 500 });
+      expect(error.message).toContain('boom');
+      expect(error.message).toContain(
+        verdict === 'alive'
+          ? 'the health probe reports the sandbox is alive'
+          : 'the health probe reports the sandbox is gone',
+      );
+    },
+  );
+
+  it('reports a failing probe without masking the original error', async () => {
+    agent = mockAgent();
+    agent
+      .get('https://runtime.example.test')
+      .intercept({ path: '/proof', method: 'GET' })
+      .reply(500, { message: 'boom' });
+    const transport = new Transport('https://runtime.example.test', {
+      dispatcher: agent,
+      errorProbe: async () => {
+        throw new Error('probe refused');
+      },
+    });
+    const error = (await transport
+      .request('GET', '/proof')
+      .catch((value) => value)) as ServiceUnavailableError;
+    expect(error).toBeInstanceOf(ServiceUnavailableError);
+    expect(error.message).toContain('the health probe also failed (probe refused)');
+    expect(error.message).toContain('boom');
+  });
+
+  it('does not probe without an injected errorProbe', async () => {
+    agent = mockAgent();
+    agent
+      .get('https://runtime.example.test')
+      .intercept({ path: '/proof', method: 'GET' })
+      .reply(500, { message: 'boom' });
+    const transport = new Transport('https://runtime.example.test', { dispatcher: agent });
+    const error = (await transport
+      .request('GET', '/proof')
+      .catch((value) => value)) as ServiceUnavailableError;
+    expect(error).toBeInstanceOf(ServiceUnavailableError);
+    expect(error.message).not.toContain('health probe');
   });
 });

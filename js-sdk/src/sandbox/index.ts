@@ -2,9 +2,8 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-import { Envd } from '../envd/api.js';
 import { ConflictError, NotFoundError, ProtocolError } from '../errors.js';
-import { Transport } from '../internal/transport.js';
+import { checkSandboxHealth, Transport } from '../internal/transport.js';
 import { checkedTimeout, identifier, objectItems, objectValue } from '../internal/wire.js';
 import {
   parseMetrics,
@@ -20,8 +19,8 @@ import { Filesystem } from './filesystem/index.js';
 import { Git } from './git/index.js';
 import {
   type ConnectSandboxOptions,
-  connectBody,
   type CreateSandboxOptions,
+  connectBody,
   contextFrom,
   controlTransport,
   gatewayHeaders,
@@ -49,7 +48,6 @@ export class Sandbox {
   readonly files: Filesystem;
   readonly pty: Pty;
   readonly git: Git;
-  readonly envd: Envd;
   readonly #control: Transport;
   readonly #context: SandboxContext;
   #info: SandboxInfo;
@@ -77,7 +75,6 @@ export class Sandbox {
     this.files = new Filesystem(() => this.#gatewayTransport());
     this.pty = new Pty(this.commands, () => this.#gatewayTransport());
     this.git = new Git(this.commands);
-    this.envd = new Envd(() => this.#gatewayTransport());
   }
 
   /** @internal */
@@ -316,6 +313,13 @@ export class Sandbox {
         timeoutMs: this.#context.requestTimeoutMs,
         dispatcher: this.#context.dispatcher,
         onResponse: (headers) => this.#handleRefreshedConnectToken(headers),
+        // Data-plane error classifier: the probe reads the live gateway
+        // transport off this handle, so it never fires before construction
+        // completes. Manager control transports get no probe.
+        errorProbe: () => {
+          const gateway = this.#gateway;
+          return gateway ? checkSandboxHealth(gateway) : Promise.resolve(undefined);
+        },
       });
     }
     return this.#gateway;
