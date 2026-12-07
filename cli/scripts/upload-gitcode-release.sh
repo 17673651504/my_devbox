@@ -22,8 +22,8 @@
 # Example:
 #   ./scripts/upload-gitcode-release.sh \
 #     -t "$GITCODE_TOKEN" \
-#     -o CloudDeveloperDepartment \
-#     -r devbrige \
+#     -o l30082028 \
+#     -r my_devbox \
 #     -v 1.0.0 \
 #     -d ./bin
 #
