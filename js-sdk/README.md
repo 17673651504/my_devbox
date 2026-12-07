@@ -4,15 +4,14 @@
 
 ## 使用模型
 
-日常使用只需要一个入口和五组能力：
+日常使用只需要一个入口和四组能力：
 
 ```text
 Sandbox
 ├── commands    命令与进程
 ├── files       文件系统
 ├── pty         交互式终端
-├── git         Git 操作
-└── envd        运行时信息
+└── git         Git 操作
 ```
 
 所有网络操作均返回 `Promise`。SDK 自带 TypeScript 类型，不需要额外安装类型包。
@@ -79,13 +78,12 @@ try {
 | 对象 | 方法 | 用途 |
 | --- | --- | --- |
 | `client.sandboxes` | `create`、`connect`、`get`、`list` | 批量管理沙箱 |
-| `Sandbox` | `create`、`connect`、`getInfo`、`isRunning`、`setTimeout`、`refresh`、`pause`、`resume`、`kill`、`close` | 沙箱生命周期 |
+| `Sandbox` | `create`、`connect`、`getInfo`、`isRunning`、`getMetrics`、`setTimeout`、`refresh`、`pause`、`resume`、`kill`、`close` | 沙箱生命周期与历史指标 |
 | `sandbox.commands` | `run`、`connect`、`list`、`sendStdin`、`closeStdin`、`sendSignal` | 命令与进程 |
 | `sandbox.files` | `read`、`write`、`list`、`stat`、`makeDir`、`move`、`remove` | 远端文件 |
 | `sandbox.files` | `upload`、`download`、`watch` | 本地传输与目录监听 |
 | `sandbox.pty` | `start`、`connect`、`resize` | 交互式终端 |
 | `sandbox.git` | `clone`、`status`、`checkout`、`add`、`commit`、`pull`、`push`、`setConfig` | Git 工作流 |
-| `sandbox.envd` | `getMetrics`、`getEnvs`、`health` | EnvD 实时指标、环境变量与健康检查 |
 
 沙箱生命周期的 `timeout`、`duration` 以秒为单位；命令、Git 和请求配置中的
 `timeoutMs`、`requestTimeoutMs` 以毫秒为单位。
@@ -172,20 +170,22 @@ console.log(result.stdout);
 PTY 继承沙箱的语言环境，不强制设置镜像可能未安装的 locale；需要覆盖时通过 `envs` 传入。
 `exit` 结束远端终端进程，`disconnect()` 只断开输出流。`wait()` 已返回退出结果后，句柄不再接受输入。
 
-## EnvD 运行时信息
+## 沙箱历史指标
+
+`sandbox.getMetrics({ start, end })` 查询 Manager 归档的历史资源指标（5 秒采样，
+按时间范围自动降采样）：
 
 ```js
-const health = await sandbox.envd.health();
-const metrics = await sandbox.envd.getMetrics();
-const envs = await sandbox.envd.getEnvs();
-
-console.log(health.envdVersion, metrics.cpuUsedPct, envs.DEVBOX_ID);
+const metrics = await sandbox.getMetrics({ start: 1760000000 }); // number 为 Unix 秒，也接受 Date
+for (const point of metrics) {
+  console.log(point.timestamp, point.cpuUsedPct, point.memUsed);
+}
 ```
 
-`getMetrics()` 返回一次实时采样：CPU 核数与使用率、CPU hotplug 状态、
-内存总量/使用量/缓存、磁盘总量/使用量。
-`getEnvs()` 返回 EnvD 当前合并后的环境变量。`health()` 直接探测数据面，成功时返回
-`X-Envd-Version`；这些接口与 Manager 的 `getInfo()`/`isRunning()` 不同，不会查询管理面状态。
+`start`/`end` 是可选的 `number`（Unix 秒）或 `Date`。返回按时间升序的
+`SandboxMetrics` 数组，无样本时为空数组；除 CPU/内存/磁盘外，还包含 CPU hotplug
+状态（`cpuPossible`/`cpuTarget`）与 `envdVersion` 等扩展字段，Manager 缺省时为
+`undefined`。实时单点快照不由 SDK 暴露，与 e2b 的公开面保持一致。
 
 ## 管理多个沙箱
 
@@ -224,11 +224,15 @@ Manager 的 `connectToken` 是 Relay 连接凭证，`tokenExpiration` 是其 Uni
 `connect()` 获取 Manager 当前保存的连接信息，不保证每次签发新 Token。SDK 在发起数据面请求前，
 会检查凭证有效期并在需要时向 Manager 更新；不运行后台定时续期，也不延长沙箱生命周期。
 
-数据面使用 EnvD 的 `/process.Process/*`、`/filesystem.Filesystem/*`、`/files`、
-`/metrics`、`/envs` 和 `/health`，
+数据面使用 EnvD 的 `/process.Process/*`、`/filesystem.Filesystem/*` 和 `/files`，
 不使用仅供 Orchestrator 调用的 `/envd/*` 控制接口。
 所有数据面请求（包括流式命令和文件传输）均使用 `Cookie: relay_token=<connectToken>` 鉴权；
 响应包含 `envdAccessToken` 时，请求同时携带 `X-Access-Token` 头。Manager 未返回有效 `connectToken` 时，SDK 拒绝发起数据面请求。
+
+数据面请求失败且无法区分原因（连接失败、不确定型 5xx）时，SDK 会对 envd `/health`
+发一次 5 秒超时的内部探针，把模糊的失败翻译成可决策的错误消息（沙箱已删除或已停止、
+沙箱存活但瞬时故障、探针亦无响应）；探针只追加错误消息，不改变错误类型映射，
+也不掩盖原始错误。管理面请求不触发探针。
 
 SDK 只对连接建立失败进行两次短间隔重试，不重试服务端错误、限流或可能已到达服务端的写操作。
 
@@ -262,7 +266,7 @@ npm run validate
 npm run validate -- --mode lifecycle --rounds 5
 ```
 
-`basic` 验证管理查询、EnvD 运行时信息、命令、文件、PTY 和 Git；`lifecycle` 验证生命周期；
+`basic` 验证管理查询、历史指标、命令、文件、PTY 和 Git；`lifecycle` 验证生命周期；
 默认 `full` 执行全部。最小用法见本文前面的示例。
 `--rounds` 串行重复所选流程，输出每项失败数和 min/avg/max 耗时。
 创建或清理失败后停止新增资源，不以重试覆盖失败。
@@ -270,10 +274,11 @@ npm run validate -- --mode lifecycle --rounds 5
 完整验收顺序与 Python 一致：
 
 1. 列出模板并按名称、ID 或别名选择具体 build，创建、查询、列表和连接沙箱。
-2. 验证环境变量、EnvD 健康检查/实时指标/运行时环境变量、命令 stdout/stderr、流式回调、后台进程、stdin、重连和终止。
-3. 验证文件读写、元数据、二进制传输、目录监听、PTY 和本地 Git 工作流。
-4. 验证 `setTimeout` 延长与缩短、`refresh` 只延长，以及 pause/resume、Manager connect 恢复和 Gateway 自动唤醒。
-5. 每次恢复后核对 1 MiB 文件、原进程和环境变量，另建短生命周期沙箱验证超时销毁，最后清理。
+2. 验证环境变量（经命令核对）、命令 stdout/stderr、流式回调、后台进程、stdin、重连和终止。
+3. 验证沙箱历史指标（Manager 归档序列，无样本时为空数组）。
+4. 验证文件读写、元数据、二进制传输、目录监听、PTY 和本地 Git 工作流。
+5. 验证 `setTimeout` 延长与缩短、`refresh` 只延长，以及 pause/resume、Manager connect 恢复和 Gateway 自动唤醒。
+6. 每次恢复后核对 1 MiB 文件、原进程和环境变量，另建短生命周期沙箱验证超时销毁，最后清理。
 
 `DO` 展示调用，`STREAM`/`EVENT` 展示实时数据，`CHECK` 展示业务核对，`WAIT`/`STATE` 展示状态流转，
 最后输出 `PASS`/`FAIL` 和汇总。打印实际命令输出、退出码和耗时，不打印 API Key 或 Token；

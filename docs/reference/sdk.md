@@ -27,6 +27,7 @@
 | `client.sandboxes.list()` | `template`、`states`、`metadata`、`started_after` / `startedAfter`、`order`、`limit`、`next_token` / `nextToken` | 返回 `Page<SandboxInfo>`，包含列表和分页信息 |
 | `sandbox.get_info()` / `getInfo()` | 无 | 查询最新 `SandboxInfo`；`sandbox.info` 为本地已获取的信息 |
 | `sandbox.is_running()` / `isRunning()` | 无 | 返回是否处于运行状态；不存在时返回 false |
+| `sandbox.get_metrics()` / `getMetrics()` | `start`、`end` 可选 | 返回归档的历史资源指标序列，见[历史指标](#历史指标) |
 | `sandbox.set_timeout()` / `setTimeout()` | `timeout` | 从现在起重设剩余存活秒数，可延长或缩短 |
 | `sandbox.refresh()` | `duration=300` | 保证至少剩余指定秒数，不缩短现有期限 |
 | `sandbox.pause()` | 无 | 保存状态并暂停，等待完成后返回 |

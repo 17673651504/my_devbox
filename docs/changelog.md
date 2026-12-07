@@ -24,5 +24,5 @@ description: DevBox 的版本与能力变更记录。
 - **文件系统**：读写、上传下载、目录监听、批量 stat / 移动 / 删除。
 - **交互式终端**：完整 PTY，`start` / `connect` / `resize`，本地终端直连沙箱 shell。
 - **Git 工作流**：clone / status / checkout / add / commit / pull / push / config。
-- **运行时可观测**：EnvD 指标、环境变量、健康检查。
+- **运行时可观测**：Manager 归档的历史资源指标，SDK `sandbox.get_metrics()` / `getMetrics()`，CLI `devbox sandbox metrics`（别名 `sbx mt`）。
 - **双平面鉴权**：管理面 `X-API-Key`，数据面短时 `connectToken`；SDK 不持久化凭证，也不随重定向外发。

@@ -222,7 +222,7 @@ async function validateSandbox(client, sandbox, validator) {
   });
   const runtime = await validator.verify('runtime.ready', () => waitForRuntime(sandbox));
   if (!runtime) {
-    console.log('SKIP EnvD, commands, filesystem, PTY and Git: runtime gateway is unavailable');
+    console.log('SKIP history metrics, commands, filesystem, PTY and Git: gateway unavailable');
   } else {
     await validator.verify('runtime.environment', async () => {
       const command = 'printf "%s|%s" "$DEVBOX_ID" "$DEVBOX_SDK_ENV"';
@@ -233,56 +233,27 @@ async function validateSandbox(client, sandbox, validator) {
       equal(result.stdout, `${sandbox.sandboxId}|created-731`);
       equal(result.stderr, '');
     });
-    section('EnvD runtime', 'Probe EnvD and collect realtime metrics and runtime environment');
-    await validator.verify('runtime.envd', async () => {
-      const health = await step(
-        'envd.health() | probe the data plane and read the EnvD version',
-        () => sandbox.envd.health(),
+    section('Sandbox metrics', 'Fetch the Manager-archived historical resource metrics');
+    await validator.verify('metrics.history', async () => {
+      const series = await step(
+        'sandbox.getMetrics() | fetch the archived historical resource metrics',
+        () => sandbox.getMetrics(),
       );
-      console.log(`    envdVersion=${JSON.stringify(health.envdVersion)}`);
-      equal(Boolean(health.envdVersion), true);
-
-      const metrics = await step(
-        'envd.getMetrics() | collect one realtime CPU, memory and disk sample',
-        () => sandbox.envd.getMetrics(),
-      );
-      console.log(
-        `    cpu=${metrics.cpuCount}x ${metrics.cpuUsedPct.toFixed(2)}%` +
-          ` | hotplug possible=${metrics.cpuPossible} target=${metrics.cpuTarget}` +
-          ` attempts=${metrics.cpuTargetAttempts} pending=${metrics.cpuWritePendingMs}ms` +
-          ` | memory=${metrics.memUsed}/${metrics.memTotal} bytes` +
-          ` | disk=${metrics.diskUsed}/${metrics.diskTotal} bytes`,
-      );
-      equal(metrics.cpuCount > 0, true);
-      equal(metrics.cpuPossible !== undefined, true);
-      equal(metrics.cpuTarget !== undefined, true);
-      equal(metrics.cpuTargetAttempts !== undefined, true);
-      equal(metrics.cpuWritePendingMs !== undefined, true);
-      equal(metrics.cpuPossible >= metrics.cpuCount, true);
-      equal(metrics.cpuTarget >= 0, true);
-      equal(metrics.cpuTargetAttempts >= 0, true);
-      equal(metrics.cpuWritePendingMs >= 0, true);
-      equal(metrics.cpuUsedPct >= 0 && metrics.cpuUsedPct <= 100, true);
-      equal(metrics.memUsed >= 0 && metrics.memUsed <= metrics.memTotal, true);
-      equal(metrics.memCache >= 0 && metrics.memCache <= metrics.memTotal, true);
-      equal(metrics.diskUsed > 0 && metrics.diskUsed <= metrics.diskTotal, true);
-      const age = Math.abs(Date.now() - metrics.timestamp.getTime()) / 1000;
-      if (age > 60) {
-        throw new Error(`EnvD metric timestamp is ${age.toFixed(1)}s away from local clock`);
+      console.log(`    samples=${series.length}`);
+      equal(Array.isArray(series), true);
+      const stamps = series.map((point) => point.timestampUnix);
+      equal(JSON.stringify(stamps), JSON.stringify([...stamps].sort((a, b) => a - b)), true);
+      for (const point of series) {
+        equal(point.cpuCount > 0, true);
+        equal(point.cpuUsedPct >= 0 && point.cpuUsedPct <= 100, true);
+        equal(point.memUsed >= 0 && point.memUsed <= point.memTotal, true);
+        equal(point.diskUsed > 0 && point.diskUsed <= point.diskTotal, true);
       }
-      console.log(`    oomKills=${metrics.oomKills?.length ?? 'unknown'}`);
-      for (const kill of metrics.oomKills ?? []) {
-        equal(kill.seq >= 0, true);
-        equal(Boolean(kill.process), true);
+      if (series.length === 0) {
+        console.log(
+          '    NOTE ClickHouse has no samples for this sandbox yet; the empty series still validates the API contract',
+        );
       }
-
-      const envs = await step('envd.getEnvs() | read the merged runtime environment', () =>
-        sandbox.envd.getEnvs(),
-      );
-      console.log(`    envKeys=${JSON.stringify(Object.keys(envs).sort())}`);
-      equal(envs.DEVBOX_ID, sandbox.sandboxId);
-      equal(envs.DEVBOX_TEMPLATE_ID, sandbox.info.templateId);
-      equal(envs.DEVBOX_SDK_ENV, 'created-731');
     });
     await validateRuntime(sandbox, validator);
   }
@@ -350,12 +321,8 @@ async function validateLifecycle(client, sandbox, validator) {
     await persistence();
   };
   const liveUpgrade = async () => {
-    const before = await step('envd.health() | read the EnvD version before pause', () =>
-      sandbox.envd.health(),
-    );
-
     const pauseStarted = performance.now();
-    await step('sandbox.pause() | capture the running EnvD state', () => sandbox.pause());
+    await step('sandbox.pause() | capture the running state', () => sandbox.pause());
     const pauseElapsed = (performance.now() - pauseStarted) / 1000;
     await step('sandbox.close() | resume through a fresh SDK handle', () => sandbox.close());
 
@@ -367,26 +334,16 @@ async function validateLifecycle(client, sandbox, validator) {
     const resumeElapsed = (performance.now() - resumeStarted) / 1000;
     sandbox = connected;
 
-    const after = await step('envd.health() | read the EnvD version after resume', () =>
-      sandbox.envd.health(),
-    );
-    const upgradeWindow = (performance.now() - pauseStarted) / 1000;
+    const recoveryWindow = (performance.now() - pauseStarted) / 1000;
     console.log(
-      `    before=${JSON.stringify(before.envdVersion)} after=${JSON.stringify(after.envdVersion)} ` +
-        `| pause=${pauseElapsed.toFixed(3)}s ` +
+      `    pause=${pauseElapsed.toFixed(3)}s ` +
         `| resume=${resumeElapsed.toFixed(3)}s ` +
-        `| upgradeWindow=${upgradeWindow.toFixed(3)}s`,
+        `| recoveryWindow=${recoveryWindow.toFixed(3)}s`,
     );
+    resumeTimings.set('recovered', [pauseElapsed, resumeElapsed]);
 
-    if (versionKey(after.envdVersion) === versionKey(before.envdVersion)) {
-      console.log('    SKIP live upgrade | target EnvD is not newer; verify normal resume instead');
-    } else if (versionKey(after.envdVersion) < versionKey(before.envdVersion)) {
-      throw new Error(`EnvD was downgraded: ${before.envdVersion} -> ${after.envdVersion}`);
-    } else {
-      console.log('    CHECK EnvD was upgraded during resume');
-      resumeTimings.set('upgraded', [pauseElapsed, resumeElapsed]);
-    }
-
+    // Whether or not EnvD changed underneath, the same workload and
+    // filesystem must still be usable after the pause/resume cycle.
     await persistence(sandbox);
     const result = await step(
       "commands.run('printf live-upgrade-probe-ok') | execute a new process",
@@ -471,14 +428,14 @@ async function validateLifecycle(client, sandbox, validator) {
             `| resume=${resumeElapsed.toFixed(3)}s ` +
             `| total=${(pauseElapsed + resumeElapsed).toFixed(3)}s`,
         );
-        if (resumeTimings.has('upgraded')) {
-          const [upgradedPause, upgradedResume] = resumeTimings.get('upgraded');
-          const resumeOverhead = upgradedResume - resumeElapsed;
-          const totalOverhead = upgradedPause + upgradedResume - pauseElapsed - resumeElapsed;
+        if (resumeTimings.has('recovered')) {
+          const [recoveredPause, recoveredResume] = resumeTimings.get('recovered');
+          const resumeOverhead = recoveredResume - resumeElapsed;
+          const totalOverhead = recoveredPause + recoveredResume - pauseElapsed - resumeElapsed;
           console.log(
-            '    TIMING resume comparison | upgraded ' +
-              `pause=${upgradedPause.toFixed(3)}s resume=${upgradedResume.toFixed(3)}s ` +
-              `total=${(upgradedPause + upgradedResume).toFixed(3)}s` +
+            '    TIMING resume comparison | recovered ' +
+              `pause=${recoveredPause.toFixed(3)}s resume=${recoveredResume.toFixed(3)}s ` +
+              `total=${(recoveredPause + recoveredResume).toFixed(3)}s` +
               ` | normal pause=${pauseElapsed.toFixed(3)}s ` +
               `resume=${resumeElapsed.toFixed(3)}s ` +
               `total=${(pauseElapsed + resumeElapsed).toFixed(3)}s` +
@@ -931,16 +888,6 @@ function equal(actual, expected) {
   if (actual !== expected) {
     throw new Error(`expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`);
   }
-}
-
-function versionKey(version) {
-  const match = String(version)
-    .trim()
-    .match(/^v?(\d+)\.(\d+)\.(\d+)$/);
-  if (!match) {
-    throw new Error(`invalid EnvD semantic version: ${JSON.stringify(version)}`);
-  }
-  return match.slice(1).map(Number);
 }
 
 function seconds(started) {

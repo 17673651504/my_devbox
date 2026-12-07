@@ -7,7 +7,6 @@ through one reusable client.
 __all__ = [
     "AsyncCommandHandle",
     "AsyncDevBox",
-    "AsyncEnvd",
     "AsyncSandbox",
     "AuthenticationError",
     "CommandExitError",
@@ -17,16 +16,12 @@ __all__ = [
     "ConflictError",
     "DevBox",
     "DevBoxError",
-    "Envd",
-    "EnvdHealth",
-    "EnvdMetrics",
     "ErrorDetail",
     "FileInfo",
     "FileType",
     "FileWatchEvent",
     "GitCredentials",
     "NotFoundError",
-    "OomKill",
     "Page",
     "PermissionDeniedError",
     "ProcessInfo",
@@ -37,6 +32,7 @@ __all__ = [
     "Sandbox",
     "SandboxInfo",
     "SandboxLifecycle",
+    "SandboxMetrics",
     "SandboxState",
     "ServiceUnavailableError",
     "TemplateInfo",
@@ -63,22 +59,19 @@ from .errors import (
 )
 from .models import (
     CommandResult,
-    EnvdHealth,
-    EnvdMetrics,
     FileInfo,
     FileType,
     FileWatchEvent,
-    OomKill,
     Page,
     ProcessInfo,
     PtySize,
     SandboxInfo,
     SandboxLifecycle,
+    SandboxMetrics,
     SandboxState,
     TemplateInfo,
 )
 from .sandbox.commands.main import AsyncCommandHandle, CommandHandle
-from .sandbox.envd_api import AsyncEnvd, Envd
 from .sandbox.git import GitCredentials
 from .sandbox_async.main import AsyncSandbox
 from .sandbox_sync.main import Sandbox
