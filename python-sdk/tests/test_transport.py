@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 import devbox.api.client._transport as transport_module
-from devbox import ProtocolError, ServiceUnavailableError
+from devbox import NotFoundError, ProtocolError, ServiceUnavailableError
 from devbox.api.client._transport import AsyncTransport, SyncTransport
 from devbox.connection_config import gateway_verify_tls
 
@@ -125,6 +125,21 @@ def test_does_not_retry_server_errors() -> None:
         return httpx.Response(503, json={"message": "unavailable"})
 
     with _transport(handler) as transport, pytest.raises(ServiceUnavailableError):
+        transport.request("GET", "/sandboxes")
+
+    assert attempts == 1
+
+
+def test_does_not_retry_404() -> None:
+    """Non-retryable statuses return after the first attempt."""
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(404, json={"message": "missing"})
+
+    with _transport(handler) as transport, pytest.raises(NotFoundError):
         transport.request("GET", "/sandboxes")
 
     assert attempts == 1
@@ -255,3 +270,148 @@ def test_connect_timeout_is_configurable(connect_timeout: float | None) -> None:
         connect_timeout=connect_timeout,
     ) as transport:
         transport.request("GET", "/health")
+
+
+@pytest.mark.parametrize("health_status", [404, 502])
+def test_probe_verdict_false_on_gone_statuses(health_status: int) -> None:
+    """404 and 502 both classify as 'sandbox gone' (e2b-aligned)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(health_status)
+
+    with SyncTransport(
+        "https://runtime.test", headers={}, timeout=30, transport=httpx.MockTransport(handler)
+    ) as transport:
+        assert transport.check_sandbox_health() is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("health_status", [404, 502])
+async def test_async_probe_verdict_false_on_gone_statuses(health_status: int) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(health_status)
+
+    transport = AsyncTransport(
+        "https://runtime.test", headers={}, timeout=30, transport=httpx.MockTransport(handler)
+    )
+    try:
+        assert await transport.check_sandbox_health() is False
+    finally:
+        await transport.close()
+
+
+@pytest.mark.parametrize(
+    ("health_status", "expected_verdict"),
+    [(204, True), (200, True), (403, None), (500, None)],
+)
+def test_probe_verdict_survives_unexpected_statuses(
+    health_status: int, expected_verdict: bool | None
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(health_status)
+
+    with SyncTransport(
+        "https://runtime.test", headers={}, timeout=30, transport=httpx.MockTransport(handler)
+    ) as transport:
+        assert transport.check_sandbox_health() is expected_verdict
+
+
+def _probing_transport(
+    probe: Callable[[], bool | None], handler: Callable[[httpx.Request], httpx.Response]
+) -> SyncTransport:
+    return SyncTransport(
+        "https://runtime.test",
+        headers={},
+        timeout=30,
+        transport=httpx.MockTransport(handler),
+        error_probe=probe,
+    )
+
+
+def test_probe_classifies_gone_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An ambiguous data-plane 5xx with a gone verdict keeps the mapped error
+    type and only appends the probe context to the message."""
+    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0, 0.0))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, json={"message": "bad gateway"})
+
+    with (
+        _probing_transport(lambda: False, handler) as transport,
+        pytest.raises(ServiceUnavailableError, match="sandbox is gone") as excinfo,
+    ):
+        transport.request("GET", "/files?path=/tmp/proof")
+
+    assert excinfo.value.status_code == 502
+    assert "bad gateway" in excinfo.value.message
+
+
+def test_probe_classifies_transient_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0, 0.0))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, json={"message": "bad gateway"})
+
+    with (
+        _probing_transport(lambda: True, handler) as transport,
+        pytest.raises(ServiceUnavailableError, match="sandbox is alive") as excinfo,
+    ):
+        transport.request("GET", "/files?path=/tmp/proof")
+
+    assert excinfo.value.status_code == 502
+
+
+def test_probe_failure_keeps_original_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failing probe appends context without masking the original failure."""
+    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0, 0.0))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, json={"message": "bad gateway"})
+
+    def probe() -> bool | None:
+        raise ServiceUnavailableError("probe timeout")
+
+    with (
+        _probing_transport(probe, handler) as transport,
+        pytest.raises(ServiceUnavailableError, match=r"the health probe also failed") as excinfo,
+    ):
+        transport.request("GET", "/files?path=/tmp/proof")
+
+    assert excinfo.value.status_code == 502
+    assert "bad gateway" in excinfo.value.message
+
+
+def test_no_probe_without_injection(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0, 0.0))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, json={"message": "bad gateway"})
+
+    with _transport(handler) as transport, pytest.raises(ServiceUnavailableError) as excinfo:
+        transport.request("GET", "/files?path=/tmp/proof")
+
+    assert "health probe" not in excinfo.value.message
+
+
+@pytest.mark.asyncio
+async def test_async_probe_classifies_gone_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0, 0.0))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, json={"message": "bad gateway"})
+
+    async def probe() -> bool | None:
+        return False
+
+    transport = AsyncTransport(
+        "https://runtime.test",
+        headers={},
+        timeout=30,
+        transport=httpx.MockTransport(handler),
+        error_probe=probe,
+    )
+    try:
+        with pytest.raises(ServiceUnavailableError, match="sandbox is gone"):
+            await transport.request("GET", "/files?path=/tmp/proof")
+    finally:
+        await transport.close()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Mapping
 from dataclasses import replace
+from datetime import datetime
 from types import TracebackType
 from typing import TYPE_CHECKING, Literal
 
@@ -13,21 +14,22 @@ import httpx
 from ..api.client._transport import SyncTransport
 from ..connection_config import gateway_verify_tls
 from ..errors import ConflictError, NotFoundError, ProtocolError
-from ..models import SandboxConnection, SandboxInfo, SandboxLifecycle, SandboxState
+from ..models import SandboxConnection, SandboxInfo, SandboxLifecycle, SandboxMetrics, SandboxState
 from ..sandbox.commands.main import Commands
 from ..sandbox.commands.pty import Pty
-from ..sandbox.envd_api import Envd
 from ..sandbox.filesystem.main import Filesystem
 from ..sandbox.git import Git
 from ..sandbox.sandbox_api import (
+    Sandboxes,
     _CONNECT_TOKEN_EXPIRATION_HEADER,
     _CONNECT_TOKEN_REFRESHED_HEADER,
-    Sandboxes,
     _checked_timeout,
     _gateway_headers,
     _gateway_url,
     _id,
     _mapping,
+    _metrics_params,
+    _metrics_points,
     _pause_body,
     _sandbox_payload,
     _sync_control,
@@ -49,7 +51,6 @@ class Sandbox:
     files: Filesystem
     pty: Pty
     git: Git
-    envd: Envd
 
     def __init__(
         self,
@@ -78,7 +79,6 @@ class Sandbox:
         self.files = Filesystem(self._gateway_transport)
         self.pty = Pty(self.commands, self._gateway_transport)
         self.git = Git(self.commands)
-        self.envd = Envd(self._gateway_transport)
 
     def __enter__(self) -> Sandbox:
         return self
@@ -204,6 +204,25 @@ class Sandbox:
             self._info = replace(self._info, state=SandboxState.STOPPED)
             return False
 
+    def get_metrics(
+        self,
+        *,
+        start: int | datetime | None = None,
+        end: int | datetime | None = None,
+    ) -> tuple[SandboxMetrics, ...]:
+        """Fetch the sandbox's archived resource metrics from the Manager.
+
+        ``start``/``end`` are optional Unix seconds or datetimes (naive ones are
+        UTC); the Manager downsamples by range. Returns the series sorted
+        ascending by sample time; an empty tuple when there are no samples.
+        """
+        payload = self._control.request(
+            "GET",
+            f"/sandboxes/{_id(self.sandbox_id)}/metrics",
+            params=_metrics_params(start, end),
+        )
+        return _metrics_points(payload)
+
     def set_timeout(self, timeout: int) -> None:
         """Set the remaining sandbox lifetime in seconds."""
         self._control.request(
@@ -282,8 +301,17 @@ class Sandbox:
                 timeout=self._request_timeout,
                 verify=gateway_verify_tls(),
                 response_hook=self._handle_refreshed_connect_token,
+                error_probe=self._error_probe,
             )
         return self._gateway
+
+    def _error_probe(self) -> bool | None:
+        """Data-plane error classifier: probes envd ``/health`` through the
+        live gateway transport. The probe bypasses the retry/classifier path,
+        so it cannot recurse; only this data-plane transport gets one."""
+        if self._gateway is None:
+            return None
+        return self._gateway.check_sandbox_health()
 
     def _refresh_connection_if_needed(self) -> None:
         if not _token_needs_refresh(self._connection):

@@ -16,17 +16,79 @@ describe('sandboxes', () => {
     agent = undefined;
   });
 
+  const metricsPoint = {
+    timestamp: '2026-11-18T08:00:00Z',
+    timestampUnix: 1_794_988_800,
+    cpuCount: 2,
+    cpuUsedPct: 12.5,
+    memTotal: 2_700_000_000,
+    memUsed: 300_000_000,
+    memCache: 500_000_000,
+    diskTotal: 10_737_418_240,
+    diskUsed: 1_073_741_824,
+    cpuPossible: 2,
+    cpuTarget: 2,
+    cpuTargetAttempts: 1,
+    cpuWritePendingMs: 0,
+    envdVersion: '0.3.0',
+  };
+
+  it('fetches the historical metrics series with optional bounds', async () => {
+    agent = mockAgent();
+    const manager = agent.get('https://manager.example.test');
+    manager
+      .intercept({ path: '/sandboxes/sbx-1/connect', method: 'POST' })
+      .reply(201, sandboxResponse);
+    manager
+      .intercept({ path: '/sandboxes/sbx-1/metrics', method: 'GET' })
+      .reply(200, [metricsPoint]);
+    manager
+      .intercept({ path: '/sandboxes/sbx-1/metrics?start=1000&end=2000', method: 'GET' })
+      .reply(200, [metricsPoint]);
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    try {
+      const sandbox = await client.sandboxes.connect('sbx-1');
+      const series = await sandbox.getMetrics();
+      expect(series).toHaveLength(1);
+      const point = series.at(0);
+      if (!point) {
+        throw new Error('expected one metrics point');
+      }
+      expect(point.timestampUnix).toBe(1_794_988_800);
+      expect(point.cpuUsedPct).toBe(12.5);
+      expect(point.timestamp).toEqual(new Date('2026-11-18T08:00:00Z'));
+      expect(point.cpuPossible).toBe(2);
+      expect(point.cpuWritePendingMs).toBe(0);
+      expect(point.envdVersion).toBe('0.3.0');
+
+      const bounded = await sandbox.getMetrics({ start: 1000, end: 2000 });
+      expect(bounded).toHaveLength(1);
+      expect(bounded.at(0)?.timestampUnix).toBe(1_794_988_800);
+      agent.assertNoPendingInterceptors();
+    } finally {
+      await client.close();
+    }
+  });
+
   it.each([true, false])('serializes public traffic %s and full pause', async (publicTraffic) => {
     agent = mockAgent();
     const pool = agent.get('https://manager.example.test');
+    const pauses: unknown[] = [];
     pool.intercept({ path: '/sandboxes', method: 'POST' }).reply(({ body }) => {
       expect(JSON.parse(String(body)).network).toEqual({ allowPublicTraffic: publicTraffic });
       return { statusCode: 201, data: sandboxResponse };
     });
-    pool.intercept({ path: '/sandboxes/sbx-1/pause', method: 'POST' }).reply(({ body }) => {
-      expect(JSON.parse(String(body))).toEqual({ memory: true });
-      return { statusCode: 204 };
-    });
+    pool
+      .intercept({ path: '/sandboxes/sbx-1/pause', method: 'POST' })
+      .reply(({ body }) => {
+        pauses.push(body ? JSON.parse(String(body)) : undefined);
+        return { statusCode: 204 };
+      })
+      .persist();
     const client = new DevBox({
       apiKey: 'key',
       apiUrl: 'https://manager.example.test',

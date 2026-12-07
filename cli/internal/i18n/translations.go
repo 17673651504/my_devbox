@@ -30,10 +30,6 @@ func commonMessages() CommonMessages {
 				"It covers the full sandbox lifecycle (create, list, info, kill, pause, " +
 				"resume, connect, exec) and templates.",
 		},
-		FlagVerbose: Message{
-			ZH: "打印调试日志（含接口请求/返回）",
-			EN: "print debug logs (API requests/responses)",
-		},
 	}
 }
 
@@ -257,6 +253,18 @@ func initSandboxInfoKillMessages(msgs *SandboxMessages) {
 	msgs.InfoShort = Message{
 		ZH: "查看沙箱信息",
 		EN: "show information for a sandbox",
+	}
+	msgs.MetricsShort = Message{
+		ZH: "查看沙箱历史监控指标（5 秒采样）",
+		EN: "show historical metrics for a sandbox (5s sampling)",
+	}
+	msgs.MetricsFollowStopped = Message{
+		ZH: "沙箱已停止运行，指标输出结束",
+		EN: "sandbox is no longer running; metrics output stopped",
+	}
+	msgs.FlagMetricsFollow = Message{
+		ZH: "持续输出新采样，直到沙箱停止运行",
+		EN: "keep streaming new metrics until the sandbox stops running",
 	}
 	msgs.KillShort = Message{
 		ZH: "终止沙箱",

@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import re
 import time
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Awaitable,
     Callable,
     Generator,
     Iterator,
@@ -17,9 +19,21 @@ from typing import Any
 import httpx
 
 from ..._version import __version__
-from ...errors import ProtocolError, raise_connect_error, raise_for_response, transport_error
+from ...errors import (
+    ProtocolError,
+    ServiceUnavailableError,
+    raise_connect_error,
+    raise_for_response,
+    transport_error,
+)
 
 _CONNECT_RETRY_DELAYS = (0.1, 0.2)
+# Statuses retried when the response carries no Should-Retry header
+# (e.g. errors from a load balancer in front of the service).
+_RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
+_IDEMPOTENCY_KEY_PATTERN = re.compile(r"[a-z0-9-]+")
+# Health-probe timeout (error-classification base, aligned with e2b's 5s).
+HEALTH_PROBE_TIMEOUT_SECONDS = 5.0
 # Total wall-clock budget for the connection-retry loop: without it, three
 # attempts against a black-holed endpoint block for the full read timeout each.
 _RETRY_BUDGET_SECONDS = 30.0
@@ -49,9 +63,11 @@ class SyncTransport:
         verify: bool = True,
         response_hook: Callable[[httpx.Response], None] | None = None,
         connect_timeout: float | None = None,
+        error_probe: Callable[[], bool | None] | None = None,
     ) -> None:
         request_headers = {"User-Agent": f"devbox-python-sdk/{__version__}", **headers}
         connect = 5.0 if connect_timeout is None else connect_timeout
+        self.error_probe = error_probe
         event_hooks = {"response": [response_hook]} if response_hook else None
         # Per-phase timeout: connect fails fast (httpx default 5s when None) so a
         # black-holed endpoint surfaces in seconds; read/write/pool keep the budget.
@@ -203,6 +219,25 @@ class SyncTransport:
     def close(self) -> None:
         self._client.close()
 
+    def check_sandbox_health(self) -> bool | None:
+        """Internal: probe envd /health for the data-plane error classifier.
+
+        True on 2xx; False on 404 or 502 (the gateway/envd reports the sandbox
+        deleted, stopped or gone); None for any other unexpected response
+        status; raises on transport failures (including the dedicated 5s probe
+        timeout), mirroring e2b's checkSandboxHealth reject semantics. The
+        request bypasses _send, so the probe cannot recurse into itself.
+        """
+        try:
+            response = self._client.get("/health", timeout=HEALTH_PROBE_TIMEOUT_SECONDS)
+        except httpx.HTTPError as error:
+            raise ServiceUnavailableError(str(error)) from error
+        if response.status_code in (httpx.codes.NOT_FOUND, httpx.codes.BAD_GATEWAY):
+            return False
+        if 200 <= response.status_code < 300:
+            return True
+        return None
+
     def update_headers(self, headers: Mapping[str, str]) -> None:
         self._client.headers.update(headers)
 
@@ -244,6 +279,28 @@ class SyncTransport:
                     time.sleep(_retry_delay(attempt))
                     continue
                 mapped = transport_error(error)
+                # e2b-aligned classification: on an ambiguous data-plane failure
+                # (connection failure, uncertain 5xx) probe /health once. The
+                # probe only appends context to the message; the mapped error
+                # type and its fields stay untouched.
+                if isinstance(mapped, ServiceUnavailableError) and self.error_probe is not None:
+                    try:
+                        verdict = self.error_probe()
+                    except ServiceUnavailableError as probe_error:
+                        mapped.message = (
+                            f"{mapped.message} - the health probe also failed ({probe_error})"
+                        )
+                    else:
+                        if verdict is False:
+                            mapped.message = (
+                                f"{mapped.message} - the health probe reports the sandbox"
+                                " is gone; recreate or resume it"
+                            )
+                        elif verdict is True:
+                            mapped.message = (
+                                f"{mapped.message} - the health probe reports the sandbox"
+                                " is alive (likely a transient envd/proxy issue)"
+                            )
                 if mapped is error:
                     raise
                 raise mapped from error
@@ -261,6 +318,7 @@ class AsyncTransport:
         verify: bool = True,
         response_hook: Callable[[httpx.Response], None] | None = None,
         connect_timeout: float | None = None,
+        error_probe: Callable[[], Awaitable[bool | None]] | None = None,
     ) -> None:
         request_headers = {"User-Agent": f"devbox-python-sdk/{__version__}", **headers}
         event_hooks = None
@@ -272,6 +330,7 @@ class AsyncTransport:
             event_hooks = {"response": [invoke_response_hook]}
         # Per-phase timeout, mirroring SyncTransport (see the comment there).
         connect = 5.0 if connect_timeout is None else connect_timeout
+        self.error_probe = error_probe
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers=request_headers,
@@ -426,6 +485,18 @@ class AsyncTransport:
     async def close(self) -> None:
         await self._client.aclose()
 
+    async def check_sandbox_health(self) -> bool | None:
+        """Async counterpart of SyncTransport.check_sandbox_health."""
+        try:
+            response = await self._client.get("/health", timeout=HEALTH_PROBE_TIMEOUT_SECONDS)
+        except httpx.HTTPError as error:
+            raise ServiceUnavailableError(str(error)) from error
+        if response.status_code in (httpx.codes.NOT_FOUND, httpx.codes.BAD_GATEWAY):
+            return False
+        if 200 <= response.status_code < 300:
+            return True
+        return None
+
     def update_headers(self, headers: Mapping[str, str]) -> None:
         self._client.headers.update(headers)
 
@@ -467,6 +538,26 @@ class AsyncTransport:
                     await asyncio.sleep(_retry_delay(attempt))
                     continue
                 mapped = transport_error(error)
+                # e2b-aligned classification, mirroring SyncTransport._send:
+                # probe /health on an ambiguous failure and only append context.
+                if isinstance(mapped, ServiceUnavailableError) and self.error_probe is not None:
+                    try:
+                        verdict = await self.error_probe()
+                    except ServiceUnavailableError as probe_error:
+                        mapped.message = (
+                            f"{mapped.message} - the health probe also failed ({probe_error})"
+                        )
+                    else:
+                        if verdict is False:
+                            mapped.message = (
+                                f"{mapped.message} - the health probe reports the sandbox"
+                                " is gone; recreate or resume it"
+                            )
+                        elif verdict is True:
+                            mapped.message = (
+                                f"{mapped.message} - the health probe reports the sandbox"
+                                " is alive (likely a transient envd/proxy issue)"
+                            )
                 if mapped is error:
                     raise
                 raise mapped from error

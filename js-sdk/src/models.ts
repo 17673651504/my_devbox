@@ -4,7 +4,6 @@
 
 import { ProtocolError } from './errors.js';
 import {
-  dateValue,
   numberValue,
   objectValue,
   optionalDate,
@@ -105,32 +104,22 @@ export interface PtySize {
   cols: number;
 }
 
-/** Health info of the sandbox-local envd service. */
-export interface EnvdHealth {
-  envdVersion: string;
-}
-
-/** One guest-kernel OOM kill event. */
-export interface OomKill {
-  seq: number;
-  process: string;
-}
-
-/** CPU, memory and disk usage of the sandbox, as reported by envd. */
-export interface EnvdMetrics {
-  timestamp: Date;
+/** One historical metrics sample of a sandbox, as reported by the Manager API. */
+export interface SandboxMetrics {
+  timestampUnix: number;
   cpuCount: number;
-  cpuPossible?: number;
-  cpuTarget?: number;
-  cpuTargetAttempts?: number;
-  cpuWritePendingMs?: number;
   cpuUsedPct: number;
   memTotal: number;
   memUsed: number;
   memCache: number;
   diskTotal: number;
   diskUsed: number;
-  oomKills?: OomKill[];
+  timestamp?: Date;
+  cpuPossible?: number;
+  cpuTarget?: number;
+  cpuTargetAttempts?: number;
+  cpuWritePendingMs?: number;
+  envdVersion?: string;
 }
 
 /** Metadata of a file or directory in the sandbox. */
@@ -166,6 +155,28 @@ export interface Page<T> {
  * Parses a Manager API sandbox payload into {@link SandboxInfo}, accepting
  * snake_case variants; throws {@link ProtocolError} on unknown state/lifecycle.
  */
+/**
+ * Parses a Manager API `/sandboxes/{id}/metrics` payload into
+ * {@link SandboxMetrics}.
+ */
+export function parseMetrics(value: WireObject): SandboxMetrics {
+  return {
+    timestampUnix: numberValue(pick(value, 'timestampUnix')),
+    cpuCount: numberValue(pick(value, 'cpuCount')),
+    cpuUsedPct: numberValue(pick(value, 'cpuUsedPct')),
+    memTotal: numberValue(pick(value, 'memTotal')),
+    memUsed: numberValue(pick(value, 'memUsed')),
+    memCache: numberValue(pick(value, 'memCache')),
+    diskTotal: numberValue(pick(value, 'diskTotal')),
+    diskUsed: numberValue(pick(value, 'diskUsed')),
+    timestamp: optionalDate(value.timestamp),
+    cpuPossible: optionalNumber(value.cpuPossible),
+    cpuTarget: optionalNumber(value.cpuTarget),
+    cpuTargetAttempts: optionalNumber(value.cpuTargetAttempts),
+    cpuWritePendingMs: optionalNumber(value.cpuWritePendingMs),
+    envdVersion: optionalString(value.envdVersion),
+  };
+}
 export function parseSandboxInfo(value: WireObject): SandboxInfo {
   const state = stringValue(pickOr(value, 'running', 'state', 'status'));
   if (!Object.values(SandboxState).includes(state as SandboxState)) {
@@ -277,28 +288,4 @@ export function parseFileInfo(value: WireObject): FileInfo {
     modifiedAt: optionalDate(pickOr(value, undefined, 'modifiedTime', 'modifiedAt', 'modified_at')),
     symlinkTarget: optionalString(pickOr(value, undefined, 'symlinkTarget', 'symlink_target')),
   };
-}
-
-export function parseEnvdMetrics(value: WireObject): EnvdMetrics {
-  const oomKills = value.oom_kills;
-  return {
-    timestamp: dateValue(pick(value, 'ts')),
-    cpuCount: numberValue(pick(value, 'cpu_count')),
-    cpuPossible: optionalNumber(value.cpu_possible),
-    cpuTarget: optionalNumber(value.cpu_target),
-    cpuTargetAttempts: optionalNumber(value.cpu_target_attempts),
-    cpuWritePendingMs: optionalNumber(value.cpu_write_pending_ms),
-    cpuUsedPct: numberValue(pick(value, 'cpu_used_pct')),
-    memTotal: numberValue(pick(value, 'mem_total')),
-    memUsed: numberValue(pick(value, 'mem_used')),
-    memCache: numberValue(pick(value, 'mem_cache')),
-    diskTotal: numberValue(pick(value, 'disk_total')),
-    diskUsed: numberValue(pick(value, 'disk_used')),
-    ...(Array.isArray(oomKills) ? { oomKills: oomKills.map((entry) => parseOomKill(entry)) } : {}),
-  };
-}
-
-export function parseOomKill(value: unknown): OomKill {
-  const entry = objectValue(value, 'EnvD returned an invalid oom kill entry');
-  return { seq: numberValue(pick(entry, 'seq')), process: stringValue(pick(entry, 'process')) };
 }

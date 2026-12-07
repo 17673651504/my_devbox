@@ -2,14 +2,15 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-import { Envd } from '../envd/api.js';
 import { ConflictError, NotFoundError, ProtocolError } from '../errors.js';
-import { Transport } from '../internal/transport.js';
-import { checkedTimeout, identifier, objectValue } from '../internal/wire.js';
+import { checkSandboxHealth, Transport } from '../internal/transport.js';
+import { checkedTimeout, identifier, objectItems, objectValue } from '../internal/wire.js';
 import {
+  parseMetrics,
   parseSandboxInfo,
   type SandboxConnection,
   type SandboxInfo,
+  type SandboxMetrics,
   SandboxState,
 } from '../models.js';
 import { Commands } from './commands/index.js';
@@ -23,6 +24,7 @@ import {
   controlTransport,
   gatewayHeaders,
   gatewayUrl,
+  type PauseSandboxOptions,
   type SandboxContext,
   Sandboxes,
   sandboxPayload,
@@ -37,17 +39,13 @@ const TOKEN_REFRESH_WINDOW_SECONDS = 300;
 const CONNECT_TOKEN_REFRESHED_HEADER = 'X-Devbox-Connect-Token-Refreshed';
 const CONNECT_TOKEN_EXPIRATION_HEADER = 'X-Devbox-Connect-Token-Expiration';
 
-export interface PauseSandboxOptions {
-  memory?: boolean;
-  mode?: 'full' | 'filesystem';
-}
+export type { PauseSandboxOptions } from './sandboxApi.js';
 
 export class Sandbox {
   readonly commands: Commands;
   readonly files: Filesystem;
   readonly pty: Pty;
   readonly git: Git;
-  readonly envd: Envd;
   readonly #control: Transport;
   readonly #context: SandboxContext;
   #info: SandboxInfo;
@@ -75,7 +73,6 @@ export class Sandbox {
     this.files = new Filesystem(() => this.#gatewayTransport());
     this.pty = new Pty(this.commands, () => this.#gatewayTransport());
     this.git = new Git(this.commands);
-    this.envd = new Envd(() => this.#gatewayTransport());
   }
 
   /** @internal */
@@ -153,6 +150,24 @@ export class Sandbox {
     return this.#info;
   }
 
+  /** Fetches this sandbox's downsampled historical resource metrics. */
+  async getMetrics(
+    options: { start?: number | Date; end?: number | Date } = {},
+  ): Promise<SandboxMetrics[]> {
+    const params: Record<string, number> = {};
+    if (options.start !== undefined) {
+      params.start = metricsTimestamp(options.start);
+    }
+    if (options.end !== undefined) {
+      params.end = metricsTimestamp(options.end);
+    }
+    const payload = await this.#control.request(
+      'GET',
+      `/sandboxes/${identifier(this.sandboxId)}/metrics`,
+      Object.keys(params).length > 0 ? { params } : {},
+    );
+    return objectItems(payload).map(parseMetrics);
+  }
   /** Reports whether the sandbox is running; false when it no longer exists. */
   async isRunning(): Promise<boolean> {
     try {
@@ -303,6 +318,13 @@ export class Sandbox {
         timeoutMs: this.#context.requestTimeoutMs,
         dispatcher: this.#context.dispatcher,
         onResponse: (headers) => this.#handleRefreshedConnectToken(headers),
+        // Data-plane error classifier: the probe reads the live gateway
+        // transport off this handle, so it never fires before construction
+        // completes. Manager control transports get no probe.
+        errorProbe: () => {
+          const gateway = this.#gateway;
+          return gateway ? checkSandboxHealth(gateway) : Promise.resolve(undefined);
+        },
       });
     }
     return this.#gateway;
@@ -375,3 +397,17 @@ export type {
 } from './sandboxApi.js';
 
 export { Sandboxes };
+
+function metricsTimestamp(value: number | Date): number {
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    if (!Number.isFinite(ms)) {
+      throw new TypeError('metrics timestamp is an invalid Date');
+    }
+    return Math.floor(ms / 1000);
+  }
+  if (!Number.isFinite(value)) {
+    throw new TypeError('metrics timestamp must be a number or Date');
+  }
+  return Math.floor(value);
+}

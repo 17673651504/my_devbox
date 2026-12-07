@@ -211,65 +211,42 @@ class PtySize:
 
 
 @dataclass(frozen=True, slots=True)
-class EnvdHealth:
-    envd_version: str
+class SandboxMetrics:
+    """One historical metrics sample of a sandbox, as reported by the Manager API."""
 
-
-@dataclass(frozen=True, slots=True)
-class OomKill:
-    seq: int
-    process: str
-
-    @classmethod
-    def from_wire(cls, value: Mapping[str, Any]) -> OomKill:
-        return cls(seq=_integer(_pick(value, "seq")), process=str(_pick(value, "process")))
-
-
-@dataclass(frozen=True, slots=True)
-class EnvdMetrics:
-    """CPU, memory and disk usage of the sandbox, as reported by envd."""
-
-    timestamp: datetime
+    timestamp_unix: int
     cpu_count: int
     cpu_used_pct: float
-    mem_total: int
-    mem_used: int
-    mem_cache: int
-    disk_total: int
-    disk_used: int
-    oom_kills: tuple[OomKill, ...] | None = None
+    memory_total_bytes: int
+    memory_used_bytes: int
+    memory_cache_bytes: int
+    disk_total_bytes: int
+    disk_used_bytes: int
+    timestamp: datetime | None = None
     cpu_possible: int | None = None
     cpu_target: int | None = None
     cpu_target_attempts: int | None = None
     cpu_write_pending_ms: int | None = None
+    envd_version: str | None = None
 
     @classmethod
-    def from_wire(cls, value: Mapping[str, Any]) -> EnvdMetrics:
-        timestamp = parse_optional_datetime(_pick(value, "ts"))
-        if timestamp is None:
-            raise ProtocolError("EnvD metrics response field is missing: ts")
-        oom_kills: tuple[OomKill, ...] | None = None
-        raw_oom_kills = value.get("oom_kills")
-        if raw_oom_kills is not None:
-            if not isinstance(raw_oom_kills, list) or not all(
-                isinstance(entry, Mapping) for entry in raw_oom_kills
-            ):
-                raise ProtocolError("EnvD metrics response field is invalid: oom_kills")
-            oom_kills = tuple(OomKill.from_wire(entry) for entry in raw_oom_kills)
+    def from_wire(cls, value: Mapping[str, Any]) -> SandboxMetrics:
+        """Parses a Manager API ``/sandboxes/{id}/metrics`` payload."""
         return cls(
-            timestamp=timestamp,
-            cpu_count=_integer(_pick(value, "cpu_count")),
-            cpu_used_pct=_number(_pick(value, "cpu_used_pct")),
-            mem_total=_integer(_pick(value, "mem_total")),
-            mem_used=_integer(_pick(value, "mem_used")),
-            mem_cache=_integer(_pick(value, "mem_cache")),
-            disk_total=_integer(_pick(value, "disk_total")),
-            disk_used=_integer(_pick(value, "disk_used")),
-            oom_kills=oom_kills,
-            cpu_possible=_optional_int(value.get("cpu_possible")),
-            cpu_target=_optional_int(value.get("cpu_target")),
-            cpu_target_attempts=_optional_int(value.get("cpu_target_attempts")),
-            cpu_write_pending_ms=_optional_int(value.get("cpu_write_pending_ms")),
+            timestamp_unix=_integer(_pick(value, "timestampUnix")),
+            cpu_count=_integer(_pick(value, "cpuCount")),
+            cpu_used_pct=_number(_pick(value, "cpuUsedPct")),
+            memory_total_bytes=_integer(_pick(value, "memTotal")),
+            memory_used_bytes=_integer(_pick(value, "memUsed")),
+            memory_cache_bytes=_integer(_pick(value, "memCache")),
+            disk_total_bytes=_integer(_pick(value, "diskTotal")),
+            disk_used_bytes=_integer(_pick(value, "diskUsed")),
+            timestamp=parse_optional_datetime(value.get("timestamp")),
+            cpu_possible=_optional_int(value.get("cpuPossible")),
+            cpu_target=_optional_int(value.get("cpuTarget")),
+            cpu_target_attempts=_optional_int(value.get("cpuTargetAttempts")),
+            cpu_write_pending_ms=_optional_int(value.get("cpuWritePendingMs")),
+            envd_version=_optional_str(value.get("envdVersion")),
         )
 
 
