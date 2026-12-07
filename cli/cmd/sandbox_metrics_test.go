@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/huaweicloud/devspace-devbox/cli/api/rest/manager"
+	"github.com/huaweicloud/devspace-devbox/cli/internal/output"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/client"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/i18n"
 )
@@ -34,7 +34,7 @@ func TestMetricsLineFormat(t *testing.T) {
 		TimestampUnix: ts.Unix(),
 	}
 	var buf bytes.Buffer
-	printMetricLine(&buf, p)
+	output.PrintMetricLine(&buf, p)
 	want := "[2026-12-01 12:07:40]  CPU:   0.2% /  2 Cores | Memory:    58 / 473   MiB | Disk:  1590 / 22064 MiB\n"
 	if buf.String() != want {
 		t.Fatalf("line mismatch:\n got: %q\nwant: %q", buf.String(), want)
@@ -44,7 +44,7 @@ func TestMetricsLineFormat(t *testing.T) {
 	p.CpuCount = 1
 	p.CpuUsedPct = 0
 	buf.Reset()
-	printMetricLine(&buf, p)
+	output.PrintMetricLine(&buf, p)
 	if want2 := "[2026-12-01 12:07:40]  CPU:     0% /  1 Core | Memory:    58 / 473   MiB | Disk:  1590 / 22064 MiB\n"; buf.String() != want2 {
 		t.Fatalf("single-core mismatch:\n got: %q\nwant: %q", buf.String(), want2)
 	}
@@ -55,7 +55,7 @@ func TestMetricsLineFormat(t *testing.T) {
 	p.CpuUsedPct = 0.2
 	p.MemUsed = 58*1024*1024 + 512*1024 // 58.5 MiB
 	buf.Reset()
-	printMetricLine(&buf, p)
+	output.PrintMetricLine(&buf, p)
 	if want3 := "[2026-12-01 12:07:40]  CPU:   0.2% /  2 Cores | Memory:    59 / 473   MiB | Disk:  1590 / 22064 MiB\n"; buf.String() != want3 {
 		t.Fatalf("half-MiB rounding mismatch:\n got: %q\nwant: %q", buf.String(), want3)
 	}
@@ -82,23 +82,13 @@ func TestMetricsJSONFields(t *testing.T) {
 	*p.CpuPossible = 4
 
 	// Via the json printing path through a fake command context is heavy;
-	// assert the marshaled shape of metricsJSONPoint instead.
-	data, err := json.Marshal(metricsJSONPoint{
-		Timestamp:  p.Timestamp.UTC().Format("2006-01-02T15:04:05.000Z"),
-		CpuUsedPct: p.CpuUsedPct,
-		CpuCount:   p.CpuCount,
-		MemUsed:    p.MemUsed,
-		MemTotal:   p.MemTotal,
-		MemCache:   p.MemCache,
-		DiskUsed:   p.DiskUsed,
-		DiskTotal:  p.DiskTotal,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"timestamp":"2026-12-01T12:07:40.000Z","cpuUsedPct":0.2,"cpuCount":2,"memUsed":60817408,"memTotal":495976448,"memCache":1024,"diskUsed":1667235840,"diskTotal":23135780864}`
-	if string(data) != want {
-		t.Fatalf("json mismatch:\n got: %s\nwant: %s", data, want)
+	// drive the sunk output helper's JSON branch instead.
+	var buf bytes.Buffer
+	output.PrintMetricsPoints(&buf, output.FormatJSON, []manager.SandboxMetricsPoint{p})
+	got := buf.String()
+	want := `{"timestamp":"2026-12-01T12:07:40.000Z","cpuUsedPct":0.2,"cpuCount":2,"memUsed":60817408,"memTotal":495976448,"memCache":1024,"diskUsed":1667235840,"diskTotal":23135780864}` + "\n"
+	if got != want {
+		t.Fatalf("json mismatch:\n got: %s\nwant: %s", got, want)
 	}
 }
 

@@ -6,10 +6,7 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"math"
 	"os"
 	"strconv"
 	"time"
@@ -184,7 +181,11 @@ func runSandboxList(cmd *cobra.Command, _ []string) error {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.ListEmpty))
 		return nil
 	}
-	return printSandboxList(cmd, res.Sandboxes)
+	jsonSandboxes := make([]map[string]any, 0, len(res.Sandboxes))
+	for i := range res.Sandboxes {
+		jsonSandboxes = append(jsonSandboxes, helpers.SandboxJSON(&res.Sandboxes[i]))
+	}
+	return output.PrintSandboxList(cmd.OutOrStdout(), out(cmd), res.Sandboxes, jsonSandboxes)
 }
 
 // buildListParams validates the flag values and assembles the query parameters.
@@ -218,36 +219,6 @@ func buildListParams(cmd *cobra.Command) (*manager.ListSandboxesParams, error) {
 		params.Limit = manager.PInt(sandboxListLimit)
 	}
 	return params, nil
-}
-
-// printSandboxList renders JSON (sensitive fields redacted) or a fixed-column table.
-func printSandboxList(cmd *cobra.Command, sandboxes []manager.Sandbox) error {
-	jsonSandboxes := make([]map[string]any, 0, len(sandboxes))
-	for i := range sandboxes {
-		jsonSandboxes = append(jsonSandboxes, helpers.SandboxJSON(&sandboxes[i]))
-	}
-	rows := make([][]string, 0, len(sandboxes))
-	for _, sb := range sandboxes {
-		rows = append(rows, []string{
-			sb.SandboxID,
-			sb.TemplateID,
-			output.FormatTime(sb.StartedAt),
-			output.FormatTimePtr(sb.EndAt),
-			string(sb.State),
-			strconv.Itoa(int(sb.CpuCount)),
-			strconv.Itoa(int(sb.MemoryMB)),
-			strconv.Itoa(int(sb.DiskSizeMB)),
-			output.FormatMetadata(sb.Metadata),
-		})
-	}
-	return output.Print(cmd.OutOrStdout(), out(cmd), output.Spec{
-		JSON: jsonSandboxes,
-		Headers: []string{
-			"SANDBOX ID", "TEMPLATE ID", "STARTED AT", "END AT",
-			"STATE", "VCPUS", "RAM(MB)", "DISK(MB)", "METADATA",
-		},
-		Rows: rows,
-	})
 }
 
 var sandboxInfoFormat string
@@ -307,81 +278,6 @@ var sandboxMetricsCmd = &cobra.Command{
 	RunE:    runError(runSandboxMetrics),
 }
 
-// metricsPointRow renders one metrics point as a table row.
-// metricsToMB converts bytes to MiB, matching e2b's toMB (float division,
-// no bit shifts: e2b uses /1024/1024 because disk sizes can exceed 2^32).
-func metricsToMB(v int64) float64 {
-	return float64(v) / 1024 / 1024
-}
-
-// metricsTimestamp renders "[2026-12-01 20:07:40]" in the local timezone
-// (e2b shows UTC; we show local for readability).
-func metricsTimestamp(t time.Time) string {
-	return "[" + t.Local().Format("2006-01-02 15:04:05") + "]"
-}
-
-// printMetricLine renders one metrics sample as e2b's single-line pretty
-// format: "[ts]  CPU:  0.2% /  2 Cores | Memory:  58 /  473 MiB | Disk: 1590 / 22064 MiB".
-// MiB rendering mirrors e2b's Number.toFixed(0): math.Round breaks .5 ties
-// upward, matching JS (Go's %.0f alone would round half to even).
-func printMetricLine(w io.Writer, p *manager.SandboxMetricsPoint) {
-	cpuCount := p.CpuCount
-	plural := ""
-	if cpuCount > 1 {
-		plural = "s"
-	}
-	fmt.Fprintf(w, "%s  CPU: %5s%% / %2d Core%s | Memory: %5.0f / %-5.0f MiB | Disk: %5.0f / %-5.0f MiB\n",
-		metricsTimestamp(p.Timestamp.UTC()),
-		strconv.FormatFloat(float64(p.CpuUsedPct), 'f', -1, 32),
-		cpuCount, plural,
-		math.Round(metricsToMB(p.MemUsed)), math.Round(metricsToMB(p.MemTotal)),
-		math.Round(metricsToMB(p.DiskUsed)), math.Round(metricsToMB(p.DiskTotal)),
-	)
-}
-
-// metricsJSONPoint mirrors e2b's JSON output: exactly the 8 E2B-compatible
-// fields, timestamp first in ISO format. Devbox extensions (cpuPossible,
-// cpuTarget, envdVersion, ...) are omitted from the CLI display.
-type metricsJSONPoint struct {
-	Timestamp  string  `json:"timestamp"`
-	CpuUsedPct float32 `json:"cpuUsedPct"`
-	CpuCount   int32   `json:"cpuCount"`
-	MemUsed    int64   `json:"memUsed"`
-	MemTotal   int64   `json:"memTotal"`
-	MemCache   int64   `json:"memCache"`
-	DiskUsed   int64   `json:"diskUsed"`
-	DiskTotal  int64   `json:"diskTotal"`
-}
-
-// printMetricsPoints renders samples in e2b's format: a one-time header, then
-// one line per sample (pretty) or one JSON object per line (json).
-func printMetricsPoints(cmd *cobra.Command, points []manager.SandboxMetricsPoint) {
-	w := cmd.OutOrStdout()
-	if out(cmd) == output.FormatJSON {
-		for i := range points {
-			p := &points[i]
-			data, err := json.Marshal(metricsJSONPoint{
-				Timestamp:  p.Timestamp.UTC().Format("2006-01-02T15:04:05.000Z"),
-				CpuUsedPct: p.CpuUsedPct,
-				CpuCount:   p.CpuCount,
-				MemUsed:    p.MemUsed,
-				MemTotal:   p.MemTotal,
-				MemCache:   p.MemCache,
-				DiskUsed:   p.DiskUsed,
-				DiskTotal:  p.DiskTotal,
-			})
-			if err != nil {
-				continue
-			}
-			_, _ = fmt.Fprintln(w, string(data))
-		}
-		return
-	}
-	for i := range points {
-		printMetricLine(w, &points[i])
-	}
-}
-
 // runSandboxMetrics fetches the historical metrics series and prints one line
 // per sample (aligned with e2b). Aligned with e2b: --follow keeps streaming
 // new samples until the sandbox stops running; each poll resumes from the
@@ -409,7 +305,7 @@ func runSandboxMetricsWithClient(cmd *cobra.Command, sandboxID string, c *client
 	if err != nil {
 		return err
 	}
-	printMetricsPoints(cmd, points)
+	output.PrintMetricsPoints(cmd.OutOrStdout(), out(cmd), points)
 	if !sandboxMetricsFollow {
 		return nil
 	}
@@ -444,7 +340,7 @@ func runSandboxMetricsWithClient(cmd *cobra.Command, sandboxID string, c *client
 				last = *p.Timestamp
 			}
 		}
-		printMetricsPoints(cmd, fresh)
+		output.PrintMetricsPoints(cmd.OutOrStdout(), out(cmd), fresh)
 	}
 }
 
