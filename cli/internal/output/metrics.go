@@ -37,7 +37,7 @@ func PrintMetricLine(w io.Writer, p *manager.SandboxMetricsPoint) {
 	if cpuCount > 1 {
 		plural = "s"
 	}
-	fmt.Fprintf(w, "%s  CPU: %5s%% / %2d Core%s | Memory: %5.0f / %-5.0f MiB | Disk: %5.0f / %-5.0f MiB\n",
+	_, _ = fmt.Fprintf(w, "%s  CPU: %5s%% / %2d Core%s | Memory: %5.0f / %-5.0f MiB | Disk: %5.0f / %-5.0f MiB\n",
 		MetricsTimestamp(p.Timestamp.UTC()),
 		strconv.FormatFloat(float64(p.CpuUsedPct), 'f', -1, 32),
 		cpuCount, plural,
@@ -51,8 +51,8 @@ func PrintMetricLine(w io.Writer, p *manager.SandboxMetricsPoint) {
 // cpuTarget, envdVersion, ...) are omitted from the CLI display.
 type metricsJSONPoint struct {
 	Timestamp  string  `json:"timestamp"`
-	CpuUsedPct float32 `json:"cpuUsedPct"`
-	CpuCount   int32   `json:"cpuCount"`
+	CPUUsedPct float32 `json:"cpuUsedPct"`
+	CPUCount   int32   `json:"cpuCount"`
 	MemUsed    int64   `json:"memUsed"`
 	MemTotal   int64   `json:"memTotal"`
 	MemCache   int64   `json:"memCache"`
@@ -68,8 +68,8 @@ func PrintMetricsPoints(w io.Writer, format Format, points []manager.SandboxMetr
 			p := &points[i]
 			data, err := json.Marshal(metricsJSONPoint{
 				Timestamp:  p.Timestamp.UTC().Format("2006-01-02T15:04:05.000Z"),
-				CpuUsedPct: p.CpuUsedPct,
-				CpuCount:   p.CpuCount,
+				CPUUsedPct: p.CpuUsedPct,
+				CPUCount:   p.CpuCount,
 				MemUsed:    p.MemUsed,
 				MemTotal:   p.MemTotal,
 				MemCache:   p.MemCache,
