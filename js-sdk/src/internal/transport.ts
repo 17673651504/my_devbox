@@ -20,11 +20,18 @@ import {
 import { VERSION } from '../version.js';
 import { objectValue, optionalString, type WireObject } from './wire.js';
 
-const RETRY_DELAYS_MS = [100, 200] as const;
+// Retry count aligned with e2b's default 3 retries (PR #1998).
+const RETRY_COUNT = 3;
+// Exponential backoff with jitter, aligned with e2b: 100ms doubling to 10s.
+const BACKOFF_BASE_MS = 100;
+const BACKOFF_MAX_MS = 10_000;
+const BACKOFF_JITTER_MIN = 0.5;
 // Statuses retried when the response carries no ``Should-Retry`` header
 // (e.g. errors from a load balancer in front of the service).
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_RETRY_AFTER_SECONDS = 2_147_483;
+// Total wall-clock budget for the retry loop, aligned with e2b (60s).
+const RETRY_BUDGET_MS = 60_000;
 type FetchResponse = Awaited<ReturnType<typeof fetch>>;
 
 /**
@@ -50,7 +57,12 @@ function responseRetryDelay(response: FetchResponse, attempt: number): number | 
       return seconds * 1000;
     }
   }
-  return RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+  return backoffMs(attempt);
+}
+
+function backoffMs(attempt: number): number {
+  const backoff = Math.min(BACKOFF_BASE_MS * 2 ** attempt, BACKOFF_MAX_MS);
+  return backoff * (BACKOFF_JITTER_MIN + Math.random() * (1 - BACKOFF_JITTER_MIN));
 }
 
 export type QueryValue = string | number | boolean | null | undefined;
@@ -341,6 +353,7 @@ export class Transport {
     // A consumed stream body cannot be replayed, so streaming requests
     // opt out of the connection-error retry loop.
     const replayable = !(options.body instanceof ReadableStream);
+    const started = Date.now();
     const signals: AbortSignal[] = [];
     if (options.signal) {
       signals.push(options.signal);
@@ -378,8 +391,11 @@ export class Transport {
           if (
             replayable &&
             delay !== undefined &&
-            attempt < RETRY_DELAYS_MS.length &&
-            !mergedSignal.aborted
+            attempt < RETRY_COUNT &&
+            !mergedSignal.aborted &&
+            // A retry is skipped when its wait would eat the remaining
+            // budget (e2b-aligned deadline clamp).
+            Date.now() + delay - started < RETRY_BUDGET_MS
           ) {
             void response.body?.cancel().catch(() => {});
             await sleep(delay);
@@ -389,8 +405,13 @@ export class Transport {
         }
         return response;
       } catch (error) {
-        if (replayable && isConnectionError(error) && attempt < RETRY_DELAYS_MS.length) {
-          await sleep(RETRY_DELAYS_MS[attempt] ?? 0);
+        if (
+          replayable &&
+          isConnectionError(error) &&
+          attempt < RETRY_COUNT &&
+          Date.now() + backoffMs(attempt) - started < RETRY_BUDGET_MS
+        ) {
+          await sleep(backoffMs(attempt));
           continue;
         }
         if (

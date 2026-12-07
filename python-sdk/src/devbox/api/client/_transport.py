@@ -27,7 +27,8 @@ from ...errors import (
     transport_error,
 )
 
-_CONNECT_RETRY_DELAYS = (0.1, 0.2)
+# Retry count aligned with e2b's default 3 retries (PR #1998).
+_RETRY_COUNT = 3
 # Statuses retried when the response carries no Should-Retry header
 # (e.g. errors from a load balancer in front of the service).
 _RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
@@ -36,7 +37,7 @@ _IDEMPOTENCY_KEY_PATTERN = re.compile(r"[a-z0-9-]+")
 HEALTH_PROBE_TIMEOUT_SECONDS = 5.0
 # Total wall-clock budget for the connection-retry loop: without it, three
 # attempts against a black-holed endpoint block for the full read timeout each.
-_RETRY_BUDGET_SECONDS = 30.0
+_RETRY_BUDGET_SECONDS = 60.0
 _CONNECT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)
 _CONNECT_HEADERS = {
     "Connect-Protocol-Version": "1",
@@ -46,10 +47,15 @@ QueryParams = Mapping[str, str | int | float | bool | None]
 RequestContent = bytes | Iterator[bytes] | AsyncIterator[bytes]
 
 
+_BACKOFF_BASE_SECONDS = 0.1
+_BACKOFF_MAX_SECONDS = 10.0
+_BACKOFF_JITTER_MIN = 0.5
+
+
 def _retry_delay(attempt: int) -> float:
-    """Full-jitter backoff capped by the configured delay table."""
-    ceiling = _CONNECT_RETRY_DELAYS[min(attempt, len(_CONNECT_RETRY_DELAYS) - 1)]
-    return random.uniform(0, ceiling)
+    """Exponential backoff with jitter, aligned with e2b (0.1s -> 10s)."""
+    backoff = min(_BACKOFF_BASE_SECONDS * 2**attempt, _BACKOFF_MAX_SECONDS)
+    return backoff * (_BACKOFF_JITTER_MIN + random.random() * (1 - _BACKOFF_JITTER_MIN))
 
 
 def resolve_idempotency_key(key: str | None) -> str | None:
@@ -292,7 +298,7 @@ class SyncTransport:
         # A consumed iterator/async-generator body cannot be replayed, so
         # streaming uploads opt out of the connection-error retry loop.
         replayable = not isinstance(content, (Iterator, AsyncIterator))
-        for attempt in range(len(_CONNECT_RETRY_DELAYS) + 1):
+        for attempt in range(_RETRY_COUNT + 1):
             try:
                 response = self._client.request(
                     method,
@@ -308,8 +314,10 @@ class SyncTransport:
                     if (
                         replayable
                         and delay is not None
-                        and attempt < len(_CONNECT_RETRY_DELAYS)
-                        and time.monotonic() - started < _RETRY_BUDGET_SECONDS
+                        and attempt < _RETRY_COUNT
+                        # A retry is skipped when its wait would eat the
+                        # remaining budget (e2b-aligned deadline clamp).
+                        and time.monotonic() + delay - started < _RETRY_BUDGET_SECONDS
                     ):
                         response.close()
                         time.sleep(delay)
@@ -320,8 +328,8 @@ class SyncTransport:
                 if (
                     replayable
                     and isinstance(error, _CONNECT_ERRORS)
-                    and attempt < len(_CONNECT_RETRY_DELAYS)
-                    and time.monotonic() - started < _RETRY_BUDGET_SECONDS
+                    and attempt < _RETRY_COUNT
+                    and time.monotonic() + _retry_delay(attempt) - started < _RETRY_BUDGET_SECONDS
                 ):
                     time.sleep(_retry_delay(attempt))
                     continue
@@ -561,7 +569,7 @@ class AsyncTransport:
         # A consumed iterator/async-generator body cannot be replayed, so
         # streaming uploads opt out of the connection-error retry loop.
         replayable = not isinstance(content, (Iterator, AsyncIterator))
-        for attempt in range(len(_CONNECT_RETRY_DELAYS) + 1):
+        for attempt in range(_RETRY_COUNT + 1):
             try:
                 response = await self._client.request(
                     method,
@@ -577,8 +585,8 @@ class AsyncTransport:
                     if (
                         replayable
                         and delay is not None
-                        and attempt < len(_CONNECT_RETRY_DELAYS)
-                        and time.monotonic() - started < _RETRY_BUDGET_SECONDS
+                        and attempt < _RETRY_COUNT
+                        and time.monotonic() + delay - started < _RETRY_BUDGET_SECONDS
                     ):
                         await response.aclose()
                         await asyncio.sleep(delay)
@@ -589,8 +597,8 @@ class AsyncTransport:
                 if (
                     replayable
                     and isinstance(error, _CONNECT_ERRORS)
-                    and attempt < len(_CONNECT_RETRY_DELAYS)
-                    and time.monotonic() - started < _RETRY_BUDGET_SECONDS
+                    and attempt < _RETRY_COUNT
+                    and time.monotonic() + _retry_delay(attempt) - started < _RETRY_BUDGET_SECONDS
                 ):
                     await asyncio.sleep(_retry_delay(attempt))
                     continue

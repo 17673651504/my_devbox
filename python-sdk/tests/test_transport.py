@@ -100,7 +100,8 @@ def test_async_tls_is_explicit(monkeypatch: pytest.MonkeyPatch, verify: bool) ->
 
 
 def test_retries_connection_establishment_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setattr(transport_module, "_BACKOFF_BASE_SECONDS", 0.0)
+    monkeypatch.setattr(transport_module, "_BACKOFF_MAX_SECONDS", 0.0)
     attempts = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -181,7 +182,8 @@ def test_connect_stream_rejects_redirects() -> None:
 
 @pytest.mark.asyncio
 async def test_async_retries_connection_establishment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0,))
+    monkeypatch.setattr(transport_module, "_BACKOFF_BASE_SECONDS", 0.0)
+    monkeypatch.setattr(transport_module, "_BACKOFF_MAX_SECONDS", 0.0)
     attempts = 0
 
     async def handler(request: httpx.Request) -> httpx.Response:
@@ -335,7 +337,8 @@ def _probing_transport(
 def test_probe_classifies_gone_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
     """An ambiguous data-plane 5xx with a gone verdict keeps the mapped error
     type and only appends the probe context to the message."""
-    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setattr(transport_module, "_BACKOFF_BASE_SECONDS", 0.0)
+    monkeypatch.setattr(transport_module, "_BACKOFF_MAX_SECONDS", 0.0)
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(502, json={"message": "bad gateway"})
@@ -351,7 +354,8 @@ def test_probe_classifies_gone_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_probe_classifies_transient_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setattr(transport_module, "_BACKOFF_BASE_SECONDS", 0.0)
+    monkeypatch.setattr(transport_module, "_BACKOFF_MAX_SECONDS", 0.0)
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(502, json={"message": "bad gateway"})
@@ -367,7 +371,8 @@ def test_probe_classifies_transient_failure(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_probe_failure_keeps_original_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """A failing probe appends context without masking the original failure."""
-    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setattr(transport_module, "_BACKOFF_BASE_SECONDS", 0.0)
+    monkeypatch.setattr(transport_module, "_BACKOFF_MAX_SECONDS", 0.0)
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(502, json={"message": "bad gateway"})
@@ -386,7 +391,8 @@ def test_probe_failure_keeps_original_error(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_no_probe_without_injection(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setattr(transport_module, "_BACKOFF_BASE_SECONDS", 0.0)
+    monkeypatch.setattr(transport_module, "_BACKOFF_MAX_SECONDS", 0.0)
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(502, json={"message": "bad gateway"})
@@ -399,7 +405,8 @@ def test_no_probe_without_injection(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.asyncio
 async def test_async_probe_classifies_gone_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(transport_module, "_CONNECT_RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setattr(transport_module, "_BACKOFF_BASE_SECONDS", 0.0)
+    monkeypatch.setattr(transport_module, "_BACKOFF_MAX_SECONDS", 0.0)
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(502, json={"message": "bad gateway"})
