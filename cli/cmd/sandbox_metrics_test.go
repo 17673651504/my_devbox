@@ -13,9 +13,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/huaweicloud/devspace-devbox/cli/api/rest/manager"
-	"github.com/huaweicloud/devspace-devbox/cli/internal/output"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/client"
 	"github.com/huaweicloud/devspace-devbox/cli/internal/i18n"
+	"github.com/huaweicloud/devspace-devbox/cli/internal/output"
 )
 
 // TestMetricsLineFormat pins the e2b-aligned single-line rendering. The point
@@ -100,7 +100,7 @@ func metricsTestServer(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /sandboxes/sbx-1/metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w,
+		_, _ = fmt.Fprintf(w,
 			`[{"timestamp":%q,"timestampUnix":%d,"cpuCount":2,"cpuUsedPct":0.2,"memTotal":%d,"memUsed":%d,"memCache":1024,"diskTotal":%d,"diskUsed":%d}]`,
 			ts.Format(time.RFC3339Nano), ts.Unix(),
 			473*1024*1024, 58*1024*1024, 22064*1024*1024, 1590*1024*1024,
@@ -108,7 +108,7 @@ func metricsTestServer(t *testing.T) *httptest.Server {
 	})
 	mux.HandleFunc("GET /sandboxes/sbx-1", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w,
+		_, _ = fmt.Fprintf(w,
 			`{"sandboxID":"sbx-1","state":"stopped","templateID":"base","cpuCount":2,"memoryMB":512,"diskSizeMB":10240,"startedAt":%q,"endAt":null,"lifecycle":{"autoResume":false,"onTimeout":"kill"}}`,
 			ts.Add(-time.Hour).Format(time.RFC3339Nano),
 		)
@@ -162,7 +162,7 @@ func TestMetricsReportsInvalidCredentials(t *testing.T) {
 	mux.HandleFunc("GET /sandboxes/sbx-1/metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
-		fmt.Fprintln(w, `{"error":"unauthorized","message":"invalid api key"}`)
+		_, _ = fmt.Fprintln(w, `{"error":"unauthorized","message":"invalid api key"}`)
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
