@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import random
-import re
 import time
 from collections.abc import (
     AsyncGenerator,
@@ -28,10 +27,6 @@ from ...errors import (
 )
 
 _CONNECT_RETRY_DELAYS = (0.1, 0.2)
-# Statuses retried when the response carries no Should-Retry header
-# (e.g. errors from a load balancer in front of the service).
-_RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
-_IDEMPOTENCY_KEY_PATTERN = re.compile(r"[a-z0-9-]+")
 # Health-probe timeout (error-classification base, aligned with e2b's 5s).
 HEALTH_PROBE_TIMEOUT_SECONDS = 5.0
 # Total wall-clock budget for the connection-retry loop: without it, three
