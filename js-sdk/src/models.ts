@@ -29,9 +29,34 @@ export type SandboxState = (typeof SandboxState)[keyof typeof SandboxState];
 export const FileType = { File: 'file', Directory: 'directory', Symlink: 'symlink' } as const;
 export type FileType = (typeof FileType)[keyof typeof FileType];
 
+/** Action to take when the sandbox timeout is reached. Either the bare
+ * action, or an object form that also controls the auto-pause snapshot kind
+ * via `mode`. The object form is a discriminated union on `action`: `mode`
+ * is only accepted alongside `action: 'pause'`. */
+export type SandboxOnTimeout =
+  | 'kill'
+  | 'pause'
+  | {
+      /** Auto-pause the sandbox when the timeout is reached. */
+      action: 'pause';
+      /**
+       * What the timeout auto-pause persists. With 'filesystem', the
+       * auto-pause drops the in-memory state and persists only the
+       * filesystem; resuming such a sandbox cold-boots (reboots) it from
+       * disk. 'filesystem' cannot be combined with `autoResume`.
+       * Left unset, the field is omitted from the create request and the
+       * API's own default (currently a full memory snapshot) applies.
+       */
+      mode?: 'full' | 'filesystem';
+    }
+  | {
+      /** Kill the sandbox when the timeout is reached. */
+      action: 'kill';
+    };
+
 /** Deadline behavior requested at sandbox creation. */
 export interface SandboxLifecycle {
-  onTimeout?: 'kill' | 'pause';
+  onTimeout?: SandboxOnTimeout;
   autoResume?: boolean;
 }
 
