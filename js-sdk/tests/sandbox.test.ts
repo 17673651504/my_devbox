@@ -436,6 +436,122 @@ describe('sandboxes', () => {
     await client.close();
   });
 
+  it('serializes object onTimeout with filesystem mode', async () => {
+    agent = mockAgent();
+    const pool = agent.get('https://manager.example.test');
+    pool.intercept({ path: '/sandboxes', method: 'POST' }).reply(({ body }) => {
+      expect(JSON.parse(String(body))).toMatchObject({
+        autoPause: true,
+        autoPauseMemory: false,
+        lifecycle: { onTimeout: 'pause', autoResume: false },
+      });
+      return { statusCode: 201, data: sandboxResponse };
+    });
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    await client.sandboxes.create('default', {
+      lifecycle: { onTimeout: { action: 'pause', mode: 'filesystem' } },
+    });
+    agent.assertNoPendingInterceptors();
+    await client.close();
+  });
+
+  it('serializes object onTimeout with full mode', async () => {
+    agent = mockAgent();
+    const pool = agent.get('https://manager.example.test');
+    pool.intercept({ path: '/sandboxes', method: 'POST' }).reply(({ body }) => {
+      expect(JSON.parse(String(body))).toMatchObject({ autoPauseMemory: true });
+      return { statusCode: 201, data: sandboxResponse };
+    });
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    await client.sandboxes.create('default', {
+      lifecycle: { onTimeout: { action: 'pause', mode: 'full' } },
+    });
+    agent.assertNoPendingInterceptors();
+    await client.close();
+  });
+
+  it('omits autoPauseMemory for the bare pause string', async () => {
+    agent = mockAgent();
+    const pool = agent.get('https://manager.example.test');
+    pool.intercept({ path: '/sandboxes', method: 'POST' }).reply(({ body }) => {
+      const parsed = JSON.parse(String(body));
+      expect(parsed.autoPause).toBe(true);
+      expect('autoPauseMemory' in parsed).toBe(false);
+      return { statusCode: 201, data: sandboxResponse };
+    });
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    await client.sandboxes.create('default', {
+      lifecycle: { onTimeout: 'pause' },
+    });
+    agent.assertNoPendingInterceptors();
+    await client.close();
+  });
+
+  it('object onTimeout kill omits pause fields', async () => {
+    agent = mockAgent();
+    const pool = agent.get('https://manager.example.test');
+    pool.intercept({ path: '/sandboxes', method: 'POST' }).reply(({ body }) => {
+      const parsed = JSON.parse(String(body));
+      expect(parsed.autoPause).toBe(false);
+      expect('autoPauseMemory' in parsed).toBe(false);
+      return { statusCode: 201, data: sandboxResponse };
+    });
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    await client.sandboxes.create('default', {
+      lifecycle: { onTimeout: { action: 'kill' } },
+    });
+    agent.assertNoPendingInterceptors();
+    await client.close();
+  });
+
+  it.each([
+    ['unknown action', { onTimeout: { action: 'hibernate' } }],
+    ['mode on kill', { onTimeout: { action: 'kill', mode: 'full' } }],
+    ['invalid mode', { onTimeout: { action: 'pause', mode: 'snapshot' } }],
+  ] as const)('rejects invalid onTimeout: %s', async (_label, lifecycle) => {
+    agent = mockAgent();
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    await expect(
+      client.sandboxes.create('default', { lifecycle: lifecycle as never }),
+    ).rejects.toThrow();
+    await client.close();
+  });
+
+  it('rejects autoResume combined with filesystem mode', async () => {
+    agent = mockAgent();
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    await expect(
+      client.sandboxes.create('default', {
+        lifecycle: { onTimeout: { action: 'pause', mode: 'filesystem' }, autoResume: true },
+      }),
+    ).rejects.toThrow('cannot be combined');
+    await client.close();
+  });
+
   it('connects to a sandbox with explicit options', async () => {
     agent = mockAgent();
     const pool = agent.get('https://manager.example.test');
