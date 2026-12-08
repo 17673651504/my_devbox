@@ -32,11 +32,61 @@ class FileType(str, Enum):
     SYMLINK = "symlink"
 
 
+SnapshotMode = Literal["full", "filesystem"]
+"""What a pause (or timeout auto-pause) persists: ``full`` keeps the memory
+snapshot, ``filesystem`` persists only the filesystem."""
+
+OnTimeout = (
+    Literal["kill", "pause"]
+    | Mapping[str, object]
+)
+"""Action to take when the sandbox timeout is reached: the bare action
+(``"kill"``/``"pause"``) or a mapping such as ``{"action": "pause",
+"mode": "filesystem"}``, mirroring e2b's discriminated-union option."""
+
+
+def normalize_on_timeout(on_timeout: object) -> tuple[str, bool | None]:
+    """Validates an :data:`OnTimeout` value and returns ``(action, memory)``.
+
+    ``action`` is ``"kill"`` or ``"pause"``; ``memory`` is the wire
+    ``autoPauseMemory`` flag — ``True``/``False`` when the mode is given,
+    ``None`` when it is left to the API default (a full memory snapshot).
+    Mirrors e2b's flattening: the string and the no-mode object are
+    equivalent; only ``mode`` picks the auto-pause snapshot kind.
+
+    Raises :class:`ValueError` for an out-of-literal action, a mode on a
+    kill action, an invalid mode, or an unknown key in the object form.
+    """
+    if isinstance(on_timeout, str):
+        if on_timeout not in {"kill", "pause"}:
+            raise ValueError(f"lifecycle.on_timeout must be 'kill' or 'pause' (got {on_timeout!r})")
+        return on_timeout, None
+    if isinstance(on_timeout, Mapping):
+        action = on_timeout.get("action", "kill")
+        if action not in {"kill", "pause"}:
+            raise ValueError(f"lifecycle.on_timeout.action must be 'kill' or 'pause' (got {action!r})")
+        unknown = set(on_timeout) - {"action", "mode"}
+        if unknown:
+            raise ValueError(f"lifecycle.on_timeout has unknown keys: {sorted(unknown)}")
+        mode = on_timeout.get("mode")
+        if "mode" in on_timeout and action != "pause":
+            raise ValueError("lifecycle.on_timeout.mode is only allowed when action is 'pause'")
+        if mode is None:
+            return cast(str, action), None
+        if mode not in {"full", "filesystem"}:
+            raise ValueError(f"lifecycle.on_timeout.mode must be 'full' or 'filesystem' (got {mode!r})")
+        return cast(str, action), mode == "full"
+    raise ValueError(
+        "lifecycle.on_timeout must be 'kill', 'pause', or a mapping "
+        "like {'action': 'pause', 'mode': 'filesystem'}"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class SandboxLifecycle:
     """Deadline behavior requested at sandbox creation."""
 
-    on_timeout: Literal["kill", "pause"] = "kill"
+    on_timeout: OnTimeout = "kill"
     auto_resume: bool = False
 
     @classmethod

@@ -22,6 +22,7 @@ from ..models import (
     SandboxLifecycle,
     SandboxMetrics,
     SandboxState,
+    normalize_on_timeout,
 )
 
 if TYPE_CHECKING:
@@ -332,14 +333,20 @@ def _create_body(
     if build_id:
         body["buildID"] = build_id
     if lifecycle is not None:
-        if lifecycle.on_timeout not in {"kill", "pause"}:
-            raise ValueError("lifecycle.on_timeout must be 'kill' or 'pause'")
-        if lifecycle.auto_resume and lifecycle.on_timeout != "pause":
+        action, memory = normalize_on_timeout(lifecycle.on_timeout)
+        if lifecycle.auto_resume and action != "pause":
             raise ValueError("lifecycle.auto_resume requires on_timeout='pause'")
-        body["autoPause"] = lifecycle.on_timeout == "pause"
+        if memory is False and lifecycle.auto_resume:
+            raise ValueError(
+                "lifecycle.auto_resume cannot be combined with mode='filesystem': "
+                "a filesystem-only snapshot must be resumed explicitly via connect()"
+            )
+        body["autoPause"] = action == "pause"
+        if memory is not None:
+            body["autoPauseMemory"] = memory
         body["autoResume"] = {"enabled": lifecycle.auto_resume}
         body["lifecycle"] = {
-            "onTimeout": lifecycle.on_timeout,
+            "onTimeout": action,
             "autoResume": lifecycle.auto_resume,
         }
     if network is not None:

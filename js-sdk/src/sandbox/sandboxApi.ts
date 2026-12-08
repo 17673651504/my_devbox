@@ -23,6 +23,7 @@ import {
   type SandboxConnection,
   type SandboxInfo,
   type SandboxLifecycle,
+  type SandboxOnTimeout,
   type SandboxState,
 } from '../models.js';
 
@@ -163,6 +164,49 @@ export class Sandboxes {
  * data-plane namespaces; created by {@link Sandboxes} or the static shortcuts.
  */
 
+const SNAPSHOT_MODES = ['full', 'filesystem'] as const;
+
+/** Resolves `mode` into the wire `autoPauseMemory` flag. Unset, it stays
+ * `undefined` so the API default (a full memory snapshot) applies. */
+function snapshotMemory(mode: 'full' | 'filesystem' | undefined): boolean | undefined {
+  if (mode === undefined) {
+    return undefined;
+  }
+  if (!SNAPSHOT_MODES.includes(mode)) {
+    throw new RangeError(`lifecycle.onTimeout.mode must be one of: ${SNAPSHOT_MODES.join(', ')}`);
+  }
+  return mode === 'full';
+}
+
+/** Validates the onTimeout union and flattens it to the wire triple
+ * (action, autoPause, autoPauseMemory), mirroring e2b: the string and the
+ * no-mode object are equivalent — only `mode` decides the auto-pause
+ * snapshot kind. */
+function resolveOnTimeout(onTimeout: SandboxOnTimeout | undefined): {
+  action: 'pause' | 'kill';
+  configured: boolean;
+  memory: boolean | undefined;
+} {
+  if (onTimeout === undefined) {
+    return { action: 'kill', configured: false, memory: undefined };
+  }
+  const action = typeof onTimeout === 'string' ? onTimeout : onTimeout.action;
+  if (action !== 'pause' && action !== 'kill') {
+    throw new RangeError(
+      typeof onTimeout === 'string'
+        ? `lifecycle.onTimeout must be one of: pause, kill (got ${JSON.stringify(action)})`
+        : `lifecycle.onTimeout.action must be one of: pause, kill (got ${JSON.stringify(action)})`,
+    );
+  }
+  const mode: 'full' | 'filesystem' | undefined =
+    typeof onTimeout === 'object' && 'mode' in onTimeout ? onTimeout.mode : undefined;
+  if (mode !== undefined && action !== 'pause') {
+    throw new RangeError("lifecycle.onTimeout.mode is only allowed when action is 'pause'.");
+  }
+  const memory = snapshotMemory(mode);
+  return { action, configured: true, memory };
+}
+
 function createBody(template: string, options: CreateSandboxOptions): WireObject {
   if (!template.trim()) {
     throw new TypeError('template must not be blank');
@@ -174,13 +218,20 @@ function createBody(template: string, options: CreateSandboxOptions): WireObject
     envVars: { ...options.envs },
   };
   if (options.lifecycle) {
-    const onTimeout = options.lifecycle.onTimeout ?? 'kill';
-    if (options.lifecycle.autoResume && onTimeout !== 'pause') {
+    const { action, configured, memory } = resolveOnTimeout(options.lifecycle.onTimeout);
+    const autoResume = options.lifecycle.autoResume;
+    if (autoResume && action !== 'pause') {
       throw new RangeError("lifecycle.autoResume requires onTimeout='pause'");
     }
-    body.autoPause = onTimeout === 'pause';
-    body.autoResume = { enabled: options.lifecycle.autoResume ?? false };
-    body.lifecycle = { onTimeout, autoResume: options.lifecycle.autoResume ?? false };
+    if (memory === false && autoResume) {
+      throw new RangeError(
+        "lifecycle.autoResume cannot be combined with a 'filesystem' auto-pause: such a snapshot must be resumed explicitly via connect()",
+      );
+    }
+    body.autoPause = configured ? action === 'pause' : undefined;
+    body.autoPauseMemory = action === 'pause' ? memory : undefined;
+    body.autoResume = autoResume === undefined ? undefined : { enabled: autoResume };
+    body.lifecycle = { onTimeout: action, autoResume: autoResume ?? false };
   }
   if (options.buildId) {
     body.buildID = options.buildId;
