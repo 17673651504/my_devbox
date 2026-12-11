@@ -14,6 +14,7 @@ from .api.client._transport import AsyncTransport, SyncTransport
 from .connection_config import ConnectionConfig
 from .sandbox import AsyncSandboxes, Sandboxes
 from .templates import AsyncTemplates, Templates
+from .volumes import AsyncVolumes, Volumes
 
 
 class DevBox:
@@ -51,6 +52,7 @@ class DevBox:
             gateway_url=config.gateway_url,
         )
         self.templates = Templates(self._transport)
+        self.volumes = Volumes(self._transport)
 
     def __enter__(self) -> DevBox:
         return self
@@ -103,6 +105,7 @@ class AsyncDevBox:
             gateway_url=config.gateway_url,
         )
         self.templates = AsyncTemplates(self._transport)
+        self.volumes = AsyncVolumes(self._transport)
 
     async def __aenter__(self) -> AsyncDevBox:
         return self

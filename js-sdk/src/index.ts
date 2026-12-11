@@ -18,8 +18,10 @@ export {
   RequestTimeoutError,
   ServiceUnavailableError,
   ValidationError,
+  VolumeError,
+  VolumeNotFoundError,
 } from './errors.js';
-export type { SandboxMetrics } from './models.js';
+export type { SandboxMetrics, SandboxVolumeMount, VolumeInfo } from './models.js';
 export {
   type CommandResult,
   type FileInfo,
@@ -51,3 +53,5 @@ export {
   Sandbox,
 } from './sandbox/index.js';
 export { VERSION } from './version.js';
+export { Volume, type VolumeOptions } from './volume.js';
+export { Volumes } from './volumes.js';

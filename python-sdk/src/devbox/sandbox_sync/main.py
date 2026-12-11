@@ -38,7 +38,7 @@ from ..sandbox.sandbox_api import (
 )
 
 if TYPE_CHECKING:
-    pass
+    from ..volumes import Volume
 
 
 class Sandbox:
@@ -120,6 +120,7 @@ class Sandbox:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        volume_mounts: Mapping[str, "Volume | str"] | None = None,
         idempotency_key: str | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
@@ -151,6 +152,7 @@ class Sandbox:
                 build_id=build_id,
                 lifecycle=lifecycle,
                 network=network,
+                volume_mounts=volume_mounts,
                 idempotency_key=idempotency_key,
             )
         except BaseException:

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DevBox } from '../src/client.js';
 import { ConflictError, ProtocolError } from '../src/errors.js';
 import { parseConnection, SandboxState } from '../src/models.js';
+import { Volume } from '../src/volume.js';
 import { connectBody, mockAgent, sandboxResponse } from './helpers.js';
 
 describe('sandboxes', () => {
@@ -619,6 +620,69 @@ describe('sandboxes', () => {
     } finally {
       await client.close();
     }
+  });
+
+  it('serializes volume mounts and parses the response echo', async () => {
+    agent = mockAgent();
+    const pool = agent.get('https://manager.example.test');
+    pool.intercept({ path: '/sandboxes', method: 'POST' }).reply(({ body }) => {
+      const parsed = JSON.parse(String(body));
+      expect(parsed.volumeMounts).toEqual([
+        { name: 'data', path: '/mnt/data' },
+        { name: 'models', path: '/workspace/models' },
+        { name: 'cache', path: '/cache' },
+      ]);
+      return {
+        statusCode: 201,
+        data: {
+          ...sandboxResponse,
+          volumeMounts: [
+            { name: 'data', path: '/mnt/volumes/data' },
+            { name: 'models', path: '/mnt/volumes/models' },
+            { name: 'cache', path: '/mnt/volumes/cache' },
+          ],
+        },
+      };
+    });
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    const sandbox = await client.sandboxes.create('default', {
+      volumeMounts: {
+        '/mnt/data': 'data',
+        '/workspace/models': { name: 'models' },
+        '/cache': new Volume({ volumeId: 'vol-cache', name: 'cache' }),
+      },
+    });
+    try {
+      expect(sandbox.info.volumeMounts).toEqual([
+        { name: 'data', path: '/mnt/volumes/data' },
+        { name: 'models', path: '/mnt/volumes/models' },
+        { name: 'cache', path: '/mnt/volumes/cache' },
+      ]);
+      agent.assertNoPendingInterceptors();
+    } finally {
+      await sandbox.close();
+      await client.close();
+    }
+  });
+
+  it.each([
+    ['bad name', { '/mnt/data': 'bad name' }],
+    ['extra keys', { '/mnt/data': { name: 'data', extra: true } }],
+  ])('rejects invalid volumeMounts values: %s', async (_label, volumeMounts) => {
+    agent = mockAgent();
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    await expect(
+      client.sandboxes.create('default', { volumeMounts: volumeMounts as never }),
+    ).rejects.toThrow(TypeError);
+    await client.close();
   });
 
   it('parses pagination headers', async () => {

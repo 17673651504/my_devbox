@@ -74,6 +74,14 @@ class NotFoundError(DevBoxError):
     """The referenced resource does not exist (HTTP 404)."""
 
 
+class VolumeError(DevBoxError):
+    """A volume operation failed (raised by the volumes resource layer)."""
+
+
+class VolumeNotFoundError(VolumeError, NotFoundError):
+    """The referenced volume does not exist (HTTP 404)."""
+
+
 class ConflictError(DevBoxError):
     """The operation conflicts with the current resource state (HTTP 409)."""
 

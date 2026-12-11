@@ -8,6 +8,7 @@ __all__ = [
     "AsyncCommandHandle",
     "AsyncDevBox",
     "AsyncSandbox",
+    "AsyncVolume",
     "AuthenticationError",
     "CommandExitError",
     "CommandHandle",
@@ -34,9 +35,14 @@ __all__ = [
     "SandboxLifecycle",
     "SandboxMetrics",
     "SandboxState",
+    "SandboxVolumeMount",
     "ServiceUnavailableError",
     "TemplateInfo",
     "ValidationError",
+    "Volume",
+    "VolumeError",
+    "VolumeInfo",
+    "VolumeNotFoundError",
     "__version__",
 ]
 
@@ -56,6 +62,8 @@ from .errors import (
     RequestTimeoutError,
     ServiceUnavailableError,
     ValidationError,
+    VolumeError,
+    VolumeNotFoundError,
 )
 from .models import (
     CommandResult,
@@ -69,9 +77,11 @@ from .models import (
     SandboxLifecycle,
     SandboxMetrics,
     SandboxState,
+    SandboxVolumeMount,
     TemplateInfo,
 )
 from .sandbox.commands.main import AsyncCommandHandle, CommandHandle
 from .sandbox.git import GitCredentials
 from .sandbox_async.main import AsyncSandbox
 from .sandbox_sync.main import Sandbox
+from .volumes import AsyncVolume, Volume, VolumeInfo

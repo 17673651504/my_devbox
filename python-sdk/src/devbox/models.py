@@ -134,6 +134,36 @@ class TemplateInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class SandboxVolumeMount:
+    """One volume mounted into a sandbox, as echoed by the Manager API."""
+
+    name: str
+    path: str
+
+    @classmethod
+    def from_wire(cls, value: Mapping[str, Any]) -> SandboxVolumeMount:
+        return cls(
+            name=str(_pick(value, "name")),
+            path=str(_pick(value, "path", "mountPath", "mount_path", default="")),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class VolumeInfo:
+    """A persistent storage volume, as reported by the Manager API."""
+
+    volume_id: str
+    name: str
+
+    @classmethod
+    def from_wire(cls, value: Mapping[str, Any]) -> VolumeInfo:
+        return cls(
+            volume_id=str(_pick(value, "volumeId", "volumeID", "volume_id", "id")),
+            name=str(_pick(value, "name")),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class SandboxInfo:
     """Sandbox details as reported by the Manager API."""
 
@@ -147,6 +177,7 @@ class SandboxInfo:
     disk_size_mb: int | None = None
     metadata: Mapping[str, str] = field(default_factory=dict)
     lifecycle: SandboxLifecycle | None = None
+    volume_mounts: tuple[SandboxVolumeMount, ...] = ()
 
     @classmethod
     def from_wire(cls, value: Mapping[str, Any]) -> SandboxInfo:
@@ -167,7 +198,16 @@ class SandboxInfo:
             disk_size_mb=_optional_int(value.get("diskSizeMB")),
             metadata=_string_map(value.get("metadata")),
             lifecycle=SandboxLifecycle.from_wire(value.get("lifecycle")),
+            volume_mounts=_volume_mounts(value.get("volumeMounts", "volume_mounts")),
         )
+
+
+def _volume_mounts(value: object) -> tuple[SandboxVolumeMount, ...]:
+    if not isinstance(value, list | tuple):
+        return ()
+    return tuple(
+        SandboxVolumeMount.from_wire(item) for item in value if isinstance(item, Mapping)
+    )
 
 
 @dataclass(frozen=True, slots=True)

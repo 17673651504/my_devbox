@@ -60,6 +60,10 @@ export class RequestTimeoutError extends DevBoxError {}
 export class ServiceUnavailableError extends DevBoxError {}
 /** The server response violated the SDK protocol expectations. */
 export class ProtocolError extends DevBoxError {}
+/** A volume operation failed. */
+export class VolumeError extends DevBoxError {}
+/** The referenced volume does not exist (HTTP 404 from the volumes API). */
+export class VolumeNotFoundError extends NotFoundError {}
 
 /** The subset of {@link CommandResult} carried by {@link CommandExitError}. */
 export interface CommandResultLike {

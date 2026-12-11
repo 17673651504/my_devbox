@@ -1,4 +1,4 @@
-"""Collection-level sandbox operations against the Manager API."""
+﻿"""Collection-level sandbox operations against the Manager API."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from ..models import (
 if TYPE_CHECKING:
     from ..sandbox_async.main import AsyncSandbox
     from ..sandbox_sync.main import Sandbox
+    from ..volumes import Volume
 
 _TOKEN_REFRESH_WINDOW_SECONDS = 300
 _CONNECT_TOKEN_REFRESHED_HEADER = "X-Devbox-Connect-Token-Refreshed"
@@ -60,6 +61,7 @@ class Sandboxes:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        volume_mounts: Mapping[str, "Volume | str"] | None = None,
         idempotency_key: str | None = None,
     ) -> Sandbox:
         """Create a sandbox from a template; the handle carries fresh envd credentials.
@@ -81,6 +83,7 @@ class Sandboxes:
                 build_id,
                 lifecycle,
                 network,
+                volume_mounts,
             ),
             headers=None if key is None else {"Idempotency-Key": key},
         )
@@ -178,6 +181,7 @@ class AsyncSandboxes:
         build_id: str | None = None,
         lifecycle: SandboxLifecycle | None = None,
         network: Mapping[str, bool] | None = None,
+        volume_mounts: Mapping[str, "Volume | str"] | None = None,
         idempotency_key: str | None = None,
     ) -> AsyncSandbox:
         """Create a sandbox from a template; the handle carries fresh envd credentials.
@@ -196,6 +200,7 @@ class AsyncSandboxes:
                 build_id,
                 lifecycle,
                 network,
+                volume_mounts,
             ),
             headers=None if key is None else {"Idempotency-Key": key},
         )
@@ -321,6 +326,7 @@ def _create_body(
     build_id: str | None,
     lifecycle: SandboxLifecycle | None,
     network: Mapping[str, bool] | None = None,
+    volume_mounts: Mapping[str, "Volume | str"] | None = None,
 ) -> dict[str, object]:
     if not template.strip():
         raise ValueError("template must not be blank")
@@ -361,7 +367,31 @@ def _create_body(
             if "allow_public_traffic" in network
             else {}
         )
+    mounts = _volume_mounts_body(volume_mounts)
+    if mounts:
+        body["volumeMounts"] = mounts
     return body
+
+
+def _volume_mounts_body(
+    volume_mounts: Mapping[str, object] | None,
+) -> list[dict[str, str]]:
+    """Serializes ``volume_mounts`` (path -> volume name or named object).
+
+    ``path`` is the caller's mount path, sent verbatim; the backend ignores
+    it and mounts each volume at ``/mnt/volumes/<name>`` inside the guest.
+    """
+    if volume_mounts is None:
+        return []
+    mounts: list[dict[str, str]] = []
+    for path, value in volume_mounts.items():
+        name = value if isinstance(value, str) else getattr(value, "name", None)
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(
+                "volume_mounts values must be a volume name or an object with a .name"
+            )
+        mounts.append({"name": name, "path": str(path)})
+    return mounts
 
 
 def _pause_body(mode: str | None) -> dict[str, bool] | None:

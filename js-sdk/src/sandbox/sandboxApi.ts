@@ -26,6 +26,7 @@ import {
   type SandboxOnTimeout,
   type SandboxState,
 } from '../models.js';
+import type { Volume } from '../volume.js';
 
 const TOKEN_REFRESH_WINDOW_SECONDS = 300;
 const CONNECT_TOKEN_REFRESHED_HEADER = 'X-Devbox-Connect-Token-Refreshed';
@@ -42,6 +43,12 @@ export interface CreateSandboxOptions {
   buildId?: string;
   lifecycle?: SandboxLifecycle;
   network?: { allowPublicTraffic?: boolean };
+  /** Volumes to mount, keyed by the requested mount path; the value is the
+   * volume name, a {@link Volume} handle, or an object wrapping the name
+   * (structurally compatible with Volume). Serialized as the wire
+   * `volumeMounts: [{name, path}]` array. The backend ignores `path` and
+   * mounts every volume inside the guest at /mnt/volumes/<name>. */
+  volumeMounts?: Readonly<Record<string, string | Volume>>;
 }
 
 /** Snapshot restore behavior, aligned with e2b: 'restore' (default) resumes the
@@ -207,6 +214,38 @@ function resolveOnTimeout(onTimeout: SandboxOnTimeout | undefined): {
   return { action, configured: true, memory };
 }
 
+/** Volume names accepted by the Manager API: [a-zA-Z0-9_-]+. */
+const VOLUME_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+/** Serializes `options.volumeMounts` (mount path → volume) into the wire
+ * `volumeMounts: [{name, path}]` array; validates names locally so invalid
+ * ones fail fast. Entry order follows the object's insertion order. */
+export function volumeMountsBody(
+  mounts: Readonly<Record<string, string | Volume>> | undefined,
+): Array<{ name: string; path: string }> | undefined {
+  if (mounts === undefined) {
+    return undefined;
+  }
+  return Object.entries(mounts).map(([path, volume]) => {
+    if (volume === null || (typeof volume !== 'string' && typeof volume !== 'object')) {
+      throw new TypeError('volumeMounts values must be a volume name, Volume, or { name }');
+    }
+    const name = typeof volume === 'string' ? volume : volume.name;
+    if (typeof name !== 'string' || !VOLUME_NAME_PATTERN.test(name)) {
+      throw new TypeError(
+        `volumeMounts name must be 1+ characters of [a-zA-Z0-9_-] (got ${JSON.stringify(name)})`,
+      );
+    }
+    if (
+      typeof volume === 'object' &&
+      Object.keys(volume).some((key) => key !== 'name' && key !== 'volumeId')
+    ) {
+      throw new TypeError('volumeMounts values only support name (and volumeId)');
+    }
+    return { name, path };
+  });
+}
+
 function createBody(template: string, options: CreateSandboxOptions): WireObject {
   if (!template.trim()) {
     throw new TypeError('template must not be blank');
@@ -251,6 +290,10 @@ function createBody(template: string, options: CreateSandboxOptions): WireObject
       throw new TypeError('network.allowPublicTraffic must be a boolean');
     }
     body.network = { ...network };
+  }
+  const volumeMounts = volumeMountsBody(options.volumeMounts);
+  if (volumeMounts) {
+    body.volumeMounts = volumeMounts;
   }
   return body;
 }

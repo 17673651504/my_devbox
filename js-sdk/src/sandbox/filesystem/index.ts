@@ -250,7 +250,7 @@ function items(value: unknown, key: string): WireObject[] {
   if (Array.isArray(value)) {
     source = value;
   } else if (value && typeof value === 'object') {
-    source = objectValue(value)[key];
+    source = objectValue(value)[key] ?? [];
   } else {
     source = [];
   }

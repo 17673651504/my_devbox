@@ -40,4 +40,23 @@ describe('Filesystem', () => {
     );
     await expect(files.read('relative.txt')).rejects.toThrow('sandbox paths must be absolute');
   });
+
+  it('lists an empty directory (proto3 omits empty repeated fields)', async () => {
+    agent = mockAgent();
+    const pool = agent.get('https://runtime.example.test');
+    // envd answers {} for an empty dir: proto3 JSON omits empty repeated fields.
+    pool
+      .intercept({ path: '/filesystem.Filesystem/ListDir', method: 'POST' })
+      .reply(200, '{}');
+    pool
+      .intercept({ path: '/filesystem.Filesystem/ListDir', method: 'POST' })
+      .reply(200, {
+        entries: [{ name: 'a.txt', type: 'file', path: '/root/a.txt' }],
+      });
+    const files = new Filesystem(
+      async () => new Transport('https://runtime.example.test', { dispatcher: agent }),
+    );
+    await expect(files.list('/tmp')).resolves.toEqual([]);
+    await expect(files.list('/root')).resolves.toHaveLength(1);
+  });
 });

@@ -87,6 +87,53 @@ paths:
         "429": {$ref: "#/components/responses/RateLimited"}
         "404": {$ref: "#/components/responses/NotFound"}
         "503": {$ref: "#/components/responses/Unavailable"}
+  /volumes:
+    post:
+      operationId: createVolume
+      description: Creates a named persistent volume. Duplicate names are rejected with 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NewVolume"}
+      responses:
+        "426": {$ref: "#/components/responses/UpgradeRequired"}
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Volume"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    get:
+      operationId: listVolumes
+      responses:
+        "426": {$ref: "#/components/responses/UpgradeRequired"}
+        "200":
+          description: Volumes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Volume"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /volumes/{volumeID}:
+    parameters:
+      - name: volumeID
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      operationId: getVolume
+      responses:
+        "426": {$ref: "#/components/responses/UpgradeRequired"}
+        "200":
+          description: Volume
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Volume"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /sandboxes/{sandboxID}:
     parameters:
       - {$ref: "#/components/parameters/SandboxID"}
@@ -309,12 +356,33 @@ components:
           additionalProperties: false
           properties:
             allowPublicTraffic: {type: boolean, default: true, description: Allow anonymous access to application ports; EnvD always requires authentication.}
+        volumeMounts:
+          type: array
+          description: Volumes to mount; the backend ignores the caller path and mounts each volume at /mnt/volumes/<name> inside the guest.
+          items: {$ref: "#/components/schemas/VolumeMountRef"}
     TimeoutOption:
       type: object
       properties:
         timeout: {type: integer, format: int32, minimum: 10, maximum: 86400}
         memory: {type: boolean, enum: [true]}
         resume: {type: boolean, default: true, description: Connect only; false refuses to wake a paused sandbox.}
+    NewVolume:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, pattern: "^[a-zA-Z0-9_-]+$"}
+    Volume:
+      type: object
+      required: [volumeID, name]
+      properties:
+        volumeID: {type: string}
+        name: {type: string}
+    VolumeMountRef:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        path: {type: string, description: Caller-supplied mount path; ignored by the backend, which mounts under /mnt/volumes/<name>.}
     SandboxMetricsPoint:
       type: object
       required: [timestamp, timestampUnix, cpuCount, cpuUsedPct, memTotal, memUsed, memCache, diskTotal, diskUsed, cpuPossible, cpuTarget, cpuTargetAttempts, cpuWritePendingMs, envdVersion]
@@ -364,6 +432,9 @@ components:
         envdVersion: {type: string}
         envdAccessToken: {type: string, readOnly: true}
         envdUrl: {type: string, readOnly: true}
+        volumeMounts:
+          type: array
+          items: {$ref: "#/components/schemas/VolumeMountRef"}
     Template:
       type: object
       required: [templateID, name, aliases, buildID, cpuCount, memoryMB, diskSizeMB]

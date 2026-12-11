@@ -78,6 +78,18 @@ export interface TemplateInfo {
   names?: string[];
 }
 
+/** A persistent storage volume as reported by the Manager API. */
+export interface VolumeInfo {
+  volumeId: string;
+  name: string;
+}
+
+/** A volume mounted into a sandbox: the volume name and its mount path. */
+export interface SandboxVolumeMount {
+  name: string;
+  path: string;
+}
+
 /** Sandbox details as reported by the Manager API. */
 export interface SandboxInfo {
   sandboxId: string;
@@ -90,6 +102,7 @@ export interface SandboxInfo {
   diskSizeMb?: number;
   metadata: Record<string, string>;
   lifecycle?: SandboxInfoLifecycle;
+  volumeMounts?: SandboxVolumeMount[];
 }
 
 /** Connection credentials for the sandbox-local envd service. */
@@ -202,6 +215,30 @@ export function parseMetrics(value: WireObject): SandboxMetrics {
     envdVersion: optionalString(value.envdVersion),
   };
 }
+/** Parses a Manager API volume payload into {@link VolumeInfo}, accepting
+ * camelCase/snake_case variants of the wire key `volumeID`. */
+export function parseVolumeInfo(value: WireObject): VolumeInfo {
+  return {
+    volumeId: stringValue(pick(value, 'volumeId', 'volumeID', 'volume_id')),
+    name: stringValue(pick(value, 'name')),
+  };
+}
+
+/** Parses the wire `volumeMounts` array of a sandbox payload into
+ * {@link SandboxVolumeMount} entries; tolerant of a missing field. */
+function parseVolumeMounts(value: unknown): SandboxVolumeMount[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  return value.map((item) => {
+    const mount = objectValue(item);
+    return {
+      name: stringValue(pick(mount, 'name')),
+      path: stringValue(pick(mount, 'path')),
+    };
+  });
+}
+
 export function parseSandboxInfo(value: WireObject): SandboxInfo {
   const state = stringValue(pickOr(value, 'running', 'state', 'status'));
   if (!Object.values(SandboxState).includes(state as SandboxState)) {
@@ -233,6 +270,7 @@ export function parseSandboxInfo(value: WireObject): SandboxInfo {
           onTimeout,
         }
       : undefined,
+    volumeMounts: parseVolumeMounts(value.volumeMounts),
   };
 }
 

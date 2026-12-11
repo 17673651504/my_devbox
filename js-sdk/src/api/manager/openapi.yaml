@@ -37,6 +37,57 @@ paths:
                 items: {$ref: "#/components/schemas/Template"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
+  /volumes:
+    post:
+      operationId: createVolume
+      description: Creates a persistent storage volume. Duplicate names are rejected with 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, pattern: '^[a-zA-Z0-9_-]+$'}
+      responses:
+        "426": {$ref: "#/components/responses/UpgradeRequired"}
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Volume"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    get:
+      operationId: listVolumes
+      responses:
+        "426": {$ref: "#/components/responses/UpgradeRequired"}
+        "200":
+          description: Volumes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Volume"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /volumes/{volumeID}:
+    parameters:
+      - name: volumeID
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      operationId: getVolume
+      responses:
+        "426": {$ref: "#/components/responses/UpgradeRequired"}
+        "200":
+          description: Volume
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Volume"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /sandboxes:
     get:
       operationId: listSandboxes
@@ -304,6 +355,10 @@ components:
                 enabled: {type: boolean}
         autoPauseMemory: {type: boolean, enum: [true], description: Only full memory snapshots are supported.}
         allow_internet_access: {type: boolean, enum: [true]}
+        volumeMounts:
+          description: Volumes to mount into the sandbox. `path` is ignored; every volume is mounted inside the guest at /mnt/volumes/<name>.
+          type: array
+          items: {$ref: "#/components/schemas/NewVolumeMount"}
         network:
           type: object
           additionalProperties: false
@@ -315,6 +370,24 @@ components:
         timeout: {type: integer, format: int32, minimum: 10, maximum: 86400}
         memory: {type: boolean, enum: [true]}
         resume: {type: boolean, default: true, description: Connect only; false refuses to wake a paused sandbox.}
+    Volume:
+      type: object
+      required: [volumeID, name]
+      properties:
+        volumeID: {type: string}
+        name: {type: string, pattern: '^[a-zA-Z0-9_-]+$'}
+    NewVolumeMount:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, pattern: '^[a-zA-Z0-9_-]+$'}
+        path: {type: string, description: Ignored; the guest mounts the volume at /mnt/volumes/<name>.}
+    VolumeMount:
+      type: object
+      required: [name, path]
+      properties:
+        name: {type: string}
+        path: {type: string, description: Mount point of the volume inside the sandbox guest (/mnt/volumes/<name>).}
     SandboxMetricsPoint:
       type: object
       required: [timestamp, timestampUnix, cpuCount, cpuUsedPct, memTotal, memUsed, memCache, diskTotal, diskUsed, cpuPossible, cpuTarget, cpuTargetAttempts, cpuWritePendingMs, envdVersion]
@@ -356,6 +429,10 @@ components:
           type: object
           additionalProperties: {type: string}
         lifecycle: {$ref: "#/components/schemas/SandboxLifecycle"}
+        volumeMounts:
+          description: Volumes mounted into this sandbox.
+          type: array
+          items: {$ref: "#/components/schemas/VolumeMount"}
         domain: {type: string, description: Complete EnvD HTTPS endpoint for this sandbox. Paused sandboxes do not include connection credentials.}
         tunnelId: {type: string}
         connectToken: {type: string, readOnly: true}
