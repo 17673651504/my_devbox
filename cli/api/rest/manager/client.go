@@ -180,6 +180,17 @@ type RefreshSandboxJSONBody struct {
 	Duration int32 `json:"duration"`
 }
 
+// PauseSandboxJSONBody defines the optional pause request body: the snapshot
+// kind taken of the sandbox. memory=false (or mode="filesystem") persists only
+// the filesystem; the sandbox cold-boots on resume.
+type PauseSandboxJSONBody struct {
+	Memory *bool   `json:"memory,omitempty"`
+	Mode   *string `json:"mode,omitempty"`
+}
+
+// PauseSandboxJSONRequestBody defines body for PauseSandbox for application/json ContentType.
+type PauseSandboxJSONRequestBody PauseSandboxJSONBody
+
 // CreateSandboxJSONRequestBody defines body for CreateSandbox for application/json ContentType.
 type CreateSandboxJSONRequestBody = NewSandbox
 
