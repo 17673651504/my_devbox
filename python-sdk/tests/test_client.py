@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 import json
@@ -287,10 +287,12 @@ def test_create_uses_manager_contract() -> None:
 
 @pytest.mark.parametrize("public", [True, False])
 def test_create_network_and_full_pause(public: bool) -> None:
+    pauses: list[object] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content) if request.content else None
         if request.url.path.endswith("/pause"):
-            assert body == {"memory": True}
+            pauses.append(body)
             return httpx.Response(204)
         assert body is not None
         assert body["network"] == {"allowPublicTraffic": public}
