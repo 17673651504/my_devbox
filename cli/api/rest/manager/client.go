@@ -60,6 +60,15 @@ type Error struct {
 }
 
 type NewSandbox struct {
+	// AutoPause E2B alias for lifecycle.onTimeout=pause.
+	AutoPause *bool `json:"autoPause,omitempty"`
+
+	// AutoPauseMemory Memory policy for automatic pause. true (default) = full memory snapshot; false = filesystem-only snapshot that resumes by cold boot.
+	AutoPauseMemory *bool `json:"autoPauseMemory,omitempty"`
+
+	// AutoResume E2B automatic resume configuration; also accepts a boolean.
+	AutoResume *NewSandboxAutoResume `json:"autoResume,omitempty"`
+
 	// BuildID Optional pinned build; defaults to the latest build of the selected template.
 	BuildID    *string            `json:"buildID,omitempty"`
 	EnvVars    *map[string]string `json:"envVars,omitempty"`
@@ -68,6 +77,11 @@ type NewSandbox struct {
 	Network    *SandboxNetwork    `json:"network,omitempty"`
 	TemplateID string             `json:"templateID"`
 	Timeout    *int32             `json:"timeout,omitempty"`
+}
+
+// NewSandboxAutoResume defines model for NewSandbox.autoResume (boolean or {enabled} object form).
+type NewSandboxAutoResume struct {
+	Enabled *bool `json:"enabled,omitempty"`
 }
 
 // SandboxNetwork defines model for SandboxNetwork.
@@ -146,6 +160,11 @@ type Template struct {
 }
 
 type TimeoutOption struct {
+	// Memory true (default) = full memory snapshot; false = filesystem-only. On pause it saves no memory; on resume/connect it forces a cold boot (discards any memory image).
+	Memory *bool `json:"memory,omitempty"`
+
+	// Resume Connect only; false refuses to wake a paused sandbox.
+	Resume  *bool  `json:"resume,omitempty"`
 	Timeout *int32 `json:"timeout,omitempty"`
 }
 

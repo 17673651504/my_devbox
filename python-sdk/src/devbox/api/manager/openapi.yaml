@@ -1,14 +1,11 @@
-# Vendored contract: devbox-infra@components/manager/api/rest/sandbox/openapi.yaml (dev branch)
-# Synced from infra commit fe16e8e (2026-11-30). Kept in sync by the
+# Vendored contract: devbox-infra@components/devbox-service/api/rest/sandbox/openapi.yaml (dev branch)
+# Synced from infra commit 2c51da856768c660976b9a7dc1e70c8cbd64e682 (2026-12-11). Kept in sync by the
 # "contract-sync" workflow, which opens a PR here whenever infra changes it.
 
 openapi: 3.0.3
 info:
   title: DevBox Service API
   version: 1.0.0
-  # Source of truth: devbox-infra@components/manager/api/rest/sandbox/openapi.yaml (dev branch)
-  # Synced from infra commit fe16e8e (2026-11-30). Kept in sync by the
-  # "contract-sync" workflow, which opens a PR here whenever infra changes it.
   description: >-
     Creates sandboxes and manages their lifecycle and connection credentials.
     E2B clients may use /v2/sandboxes for create/list and /v2/sandboxes/{sandboxID}/connect.
@@ -87,6 +84,49 @@ paths:
         "429": {$ref: "#/components/responses/RateLimited"}
         "404": {$ref: "#/components/responses/NotFound"}
         "503": {$ref: "#/components/responses/Unavailable"}
+  /volumes:
+    post:
+      operationId: createVolume
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NewVolume"}
+      responses:
+        "426": {$ref: "#/components/responses/UpgradeRequired"}
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Volume"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+    get:
+      operationId: listVolumes
+      responses:
+        "426": {$ref: "#/components/responses/UpgradeRequired"}
+        "200":
+          description: Volumes owned by the caller's team
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Volume"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /volumes/{volumeID}:
+    parameters:
+      - {name: volumeID, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getVolume
+      responses:
+        "426": {$ref: "#/components/responses/UpgradeRequired"}
+        "200":
+          description: Volume metadata (team-owned)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Volume"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /sandboxes/{sandboxID}:
     parameters:
       - {$ref: "#/components/parameters/SandboxID"}
@@ -137,6 +177,11 @@ paths:
       - {$ref: "#/components/parameters/SandboxID"}
     post:
       operationId: pauseSandbox
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PauseSandbox"}
       responses:
         "426": {$ref: "#/components/responses/UpgradeRequired"}
         "204": {description: Paused}
@@ -302,19 +347,40 @@ components:
               required: [enabled]
               properties:
                 enabled: {type: boolean}
-        autoPauseMemory: {type: boolean, enum: [true], description: Only full memory snapshots are supported.}
+        autoPauseMemory: {type: boolean, default: true, description: Memory policy for automatic pause. true (default) = full memory snapshot; false = filesystem-only snapshot that resumes by cold boot.}
         allow_internet_access: {type: boolean, enum: [true]}
         network:
           type: object
           additionalProperties: false
           properties:
             allowPublicTraffic: {type: boolean, default: true, description: Allow anonymous access to application ports; EnvD always requires authentication.}
+        volumeMounts:
+          type: array
+          maxItems: 1
+          items: {$ref: "#/components/schemas/VolumeMountRef"}
+          description: Declared persistent volumes; referenced by name, mounted at /mnt/volumes/<name> inside the guest (v1 allows one volume per sandbox).
+    VolumeMountRef:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, pattern: '^[a-zA-Z0-9_-]+$', description: Volume name within the caller's team; the guest mount path is derived as /mnt/volumes/<name> and a supplied path is ignored.}
+        path: {type: string, description: Ignored; derived from name.}
+    Volume:
+      type: object
+      required: [volumeID, name]
+      properties:
+        volumeID: {type: string, description: UUID; doubles as the NFS export name and SFS directory name.}
+        name: {type: string}
     TimeoutOption:
       type: object
       properties:
         timeout: {type: integer, format: int32, minimum: 10, maximum: 86400}
-        memory: {type: boolean, enum: [true]}
+        memory: {type: boolean, default: true, description: true (default) = full memory snapshot; false = filesystem-only. On pause it saves no memory; on resume/connect it forces a cold boot (discards any memory image).}
         resume: {type: boolean, default: true, description: Connect only; false refuses to wake a paused sandbox.}
+    PauseSandbox:
+      type: object
+      properties:
+        memory: {type: boolean, default: true, description: true (default) = full memory snapshot; false = filesystem-only, which saves no memory and forces a cold boot on the next resume.}
     SandboxMetricsPoint:
       type: object
       required: [timestamp, timestampUnix, cpuCount, cpuUsedPct, memTotal, memUsed, memCache, diskTotal, diskUsed, cpuPossible, cpuTarget, cpuTargetAttempts, cpuWritePendingMs, envdVersion]
@@ -347,6 +413,10 @@ components:
         sandboxID: {type: string}
         templateID: {type: string}
         state: {$ref: "#/components/schemas/SandboxState"}
+        volumeMounts:
+          type: array
+          items: {$ref: "#/components/schemas/VolumeMountRef"}
+          description: Declared volume mounts, echoed from the create request.
         startedAt: {type: string, format: date-time}
         endAt: {type: string, format: date-time, nullable: true, description: Running deadline; after a successful pause, when the pause completed. Not a snapshot retention deadline.}
         cpuCount: {type: integer, format: int32}
